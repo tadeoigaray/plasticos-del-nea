@@ -9175,155 +9175,380 @@ function openLoadVehicleModal(preselectKey = null, preselectLoader = '') {
     vehicleKey: vk,
     loadedBy: String(preselectLoader || '').trim(),
     brand: 'nea',
+    walkerSub: 'all',
     search: '',
     note: '',
-    items: [] // [{ code, name, presentation, qty }]
+    cart: {} // { [code]: { code, name, presentation, qty } }
   };
   renderLoadVehicleModal();
 }
 
-function renderLoadVehicleModal(onlySelect = false) {
+function getMobileLoadCartItems() {
+  if (!mobileLoadDraft) return [];
+  const list = [];
+  for (const [code, entry] of Object.entries(mobileLoadDraft.cart || {})) {
+    const qty = Number(entry?.qty) || 0;
+    if (qty < 1) continue;
+    const p = (db.products || []).find(x => x.codigo === code);
+    if (!p) continue;
+    const pres = entry.presentation || (brandOf(p) === 'walker' ? 'unidad' : unit(p));
+    list.push({
+      code: p.codigo,
+      name: p.nombre,
+      brand: brandOf(p),
+      presentation: pres,
+      qty,
+      product: p
+    });
+  }
+  return list.sort((a, b) => compareProductsCanonical(a.product, b.product));
+}
+
+function getMobileLoadExistingQty(vehicleKey, loadedBy, code, pres) {
+  if (!vehicleKey || !loadedBy) return 0;
+  const row = (db.mobile_stock || []).find(x =>
+    x.vehicle_key === vehicleKey &&
+    (String(x.loaded_by || 'General').trim() || 'General') === loadedBy &&
+    x.code === code &&
+    (x.presentation || 'unidad') === pres
+  );
+  return Number(row?.qty) || 0;
+}
+
+function adjustMobileLoadQty(code, delta) {
   if (!mobileLoadDraft) return;
+  const p = (db.products || []).find(x => x.codigo === code);
+  if (!p) return;
+  const cur = mobileLoadDraft.cart[code];
+  const pres = cur?.presentation || (brandOf(p) === 'walker' ? 'unidad' : unit(p));
+  const next = Math.max(0, (Number(cur?.qty) || 0) + delta);
+  if (next === 0) {
+    delete mobileLoadDraft.cart[code];
+  } else {
+    mobileLoadDraft.cart[code] = { code: p.codigo, name: p.nombre, presentation: pres, qty: next };
+  }
+  updateMobileLoadDomInPlace(code);
+}
+
+function setMobileLoadQtyDirect(code, rawVal) {
+  if (!mobileLoadDraft) return;
+  const p = (db.products || []).find(x => x.codigo === code);
+  if (!p) return;
+  const next = Math.max(0, Math.floor(Number(rawVal) || 0));
+  const cur = mobileLoadDraft.cart[code];
+  const pres = cur?.presentation || (brandOf(p) === 'walker' ? 'unidad' : unit(p));
+  if (next === 0) {
+    delete mobileLoadDraft.cart[code];
+  } else {
+    mobileLoadDraft.cart[code] = { code: p.codigo, name: p.nombre, presentation: pres, qty: next };
+  }
+  updateMobileLoadDomInPlace(code);
+}
+
+function setMobileLoadPresentation(code, pres) {
+  if (!mobileLoadDraft) return;
+  const p = (db.products || []).find(x => x.codigo === code);
+  if (!p) return;
+  const cur = mobileLoadDraft.cart[code];
+  const qty = Number(cur?.qty) || 0;
+  mobileLoadDraft.cart[code] = { code: p.codigo, name: p.nombre, presentation: pres, qty };
+  if (qty === 0) {
+    // Guardar preferencia de presentación aunque qty sea 0 para que quede marcada al sumar
+    mobileLoadDraft.cart[code].qty = 0;
+  }
+  drawMobileLoadProductsList();
+  updateMobileLoadDomInPlace(code);
+}
+
+function renderMobileLoadCartSummaryHtml() {
+  const items = getMobileLoadCartItems();
+  if (!items.length) return '';
+  const totalBultos = items.reduce((s, x) => s + x.qty, 0);
+  return `
+    <div class="card" style="padding:7px 10px;border:1.5px solid #276749;background:#dcebe1;margin:0 0 8px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+        <div style="font-size:12.5px">
+          <b style="color:#14532d">A cargar (${items.length} art. · ${n(totalBultos)} bultos/unid.):</b>
+        </div>
+        <button type="button" class="btn danger" style="padding:3px 8px;font-size:11px" onclick="mobileLoadDraft.cart={};drawMobileLoadProductsList();updateMobileLoadDomInPlace()">Vaciar lista</button>
+      </div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:5px">
+        ${items.map(it => `
+          <span class="pill confirmado" style="padding:2px 7px;font-size:11px;background:#fff;border-color:#7fb093;color:#14532d">
+            <b>${n(it.qty)}x</b> ${escapeHtml(it.name)} <small>(${escapeHtml(it.presentation)})</small>
+            <button type="button" onclick="setMobileLoadQtyDirect('${escapeHtml(it.code)}', 0)" style="border:0;background:transparent;color:#992626;font-weight:800;margin-left:3px;padding:0 2px;cursor:pointer" title="Quitar">✕</button>
+          </span>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function renderMobileLoadProductsHtml() {
+  if (!mobileLoadDraft) return '';
   const st = mobileLoadDraft;
   const q = String(st.search || '').trim().toLocaleLowerCase('es-AR');
-  const filteredProds = (db.products || []).filter(p => {
-    if (q) return (p.nombre + ' ' + p.codigo).toLocaleLowerCase('es-AR').includes(q);
-    if (st.brand !== 'all' && brandOf(p) !== st.brand) return false;
+
+  let list = (db.products || []).filter(p => {
+    if (q) {
+      return (p.nombre + ' ' + p.codigo + ' ' + (p.categoria || '')).toLocaleLowerCase('es-AR').includes(q);
+    }
+    if (brandOf(p) !== st.brand) return false;
+    if (st.brand === 'walker' && st.walkerSub !== 'all' && p.categoria !== st.walkerSub) return false;
     return true;
   });
 
-  if (onlySelect && $('ml-prod-code')) {
-    $('ml-prod-code').innerHTML = filteredProds.map(p => `<option value="${escapeHtml(p.codigo)}">${escapeHtml(p.nombre)} (${escapeHtml(p.codigo)})</option>`).join('');
-    updateMobileLoadPresOptions();
-    return;
+  list = list.slice().sort(compareProductsCanonical);
+
+  if (!list.length) {
+    return `<div class="notice">No se encontraron productos con ese filtro.</div>`;
   }
 
+  let currentSectionHeader = '';
+  return list.map(p => {
+    const isWalker = brandOf(p) === 'walker';
+    const entry = st.cart[p.codigo] || { qty: 0, presentation: isWalker ? 'unidad' : unit(p) };
+    const qty = Number(entry.qty) || 0;
+    const mode = entry.presentation || (isWalker ? 'unidad' : unit(p));
+    const mult = isWalker ? (mode === 'caja' ? walkerBoxUnits(p) : 1) : (mode === 'unidad' ? 1 : factor(p));
+    const existingQty = getMobileLoadExistingQty(st.vehicleKey, st.loadedBy, p.codigo, mode);
+
+    let sectionTitle = '';
+    const rk = getProductSortRank(p);
+    if (!q) {
+      if (st.brand === 'nea') {
+        if (rk <= 1020) sectionTitle = '1. Bolsones de Envases (Plásticos del NEA)';
+        else if (rk < 1091) sectionTitle = '2. Aerosol, Bolsas y Artículos Varios';
+        else sectionTitle = '3. Placas (Bidones 5 L con Placa)';
+      } else if (st.brand === 'altamira') {
+        if (rk <= 2004) sectionTitle = '1. Refrigerantes de 5 Litros';
+        else if (rk <= 2008) sectionTitle = '2. Refrigerantes de 1 Litro';
+        else if (rk <= 2013) sectionTitle = '3. Aguas Destiladas';
+        else if (rk < 2091) sectionTitle = '4. Desengrasantes, Limpiadores y Demás';
+        else sectionTitle = '5. Placas (Refrigerantes 5 L con Placa)';
+      }
+    }
+    let headerHtml = '';
+    if (sectionTitle && sectionTitle !== currentSectionHeader) {
+      currentSectionHeader = sectionTitle;
+      const isPlacaHeader = sectionTitle.includes('Placas');
+      headerHtml = `<div style="margin:${isPlacaHeader ? '12px' : '6px'} 0 4px;padding:${isPlacaHeader ? '6px 11px' : '4px 9px'};background:${isPlacaHeader ? '#27303f' : '#e4e9f0'};border-left:4px solid ${isPlacaHeader ? '#d97706' : '#992626'};border-radius:4px;font-weight:800;font-size:${isPlacaHeader ? '13px' : '12px'};color:${isPlacaHeader ? '#ffffff' : '#27303f'}">${escapeHtml(sectionTitle)}</div>`;
+    }
+
+    const isPlaca = isPlacaProduct(p);
+    return `
+      ${headerHtml}
+      <div id="ml-row-${escapeHtml(p.codigo)}" class="prod-item ${qty > 0 ? 'selected' : ''}">
+        <div class="prod-info">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <h4>
+              ${isPlaca ? '<span class="pill" style="background:#fef3c7;border-color:#d97706;color:#92400e;font-size:10px;padding:1px 6px;margin-right:4px">CON PLACA</span>' : ''}
+              ${escapeHtml(p.nombre)}
+            </h4>
+            <span class="muted" style="font-size:11.5px">(${escapeHtml(mode)}${mult > 1 ? ` x ${mult} u.` : ''} · ${escapeHtml(p.codigo)})</span>
+            ${existingQty > 0 ? `<span class="pill confirmado" style="font-size:10.5px;padding:1px 6px">Ya cargado: ${n(existingQty)}</span>` : ''}
+            ${isWalker ? `
+              <button type="button" class="qty-quick" style="${mode === 'unidad' ? 'background:#992626;color:#fff;border-color:#992626' : ''}" onclick="setMobileLoadPresentation('${escapeHtml(p.codigo)}','unidad')">Unidad</button>
+              <button type="button" class="qty-quick" style="${mode === 'caja' ? 'background:#992626;color:#fff;border-color:#992626' : ''}" onclick="setMobileLoadPresentation('${escapeHtml(p.codigo)}','caja')">Caja x ${walkerBoxUnits(p)}</button>
+            ` : ''}
+          </div>
+          <div style="font-size:12px;margin-top:2px">
+            <span id="ml-sub-${escapeHtml(p.codigo)}" style="color:#15803d;font-weight:800">${qty > 0 ? `Sumando: +${n(qty)} ${escapeHtml(mode)}${qty === 1 ? '' : 's'}` : ''}</span>
+          </div>
+        </div>
+        <div class="qty-box">
+          <button type="button" class="qty-btn minus" aria-label="Restar" onclick="adjustMobileLoadQty('${escapeHtml(p.codigo)}', -1)">−</button>
+          <input type="number" min="0" step="1" id="ml-inp-${escapeHtml(p.codigo)}" class="qty-input" value="${qty}" onchange="setMobileLoadQtyDirect('${escapeHtml(p.codigo)}', this.value)" onclick="this.select()">
+          <button type="button" class="qty-btn plus" aria-label="Sumar" onclick="adjustMobileLoadQty('${escapeHtml(p.codigo)}', 1)">＋</button>
+          <button type="button" class="qty-quick" onclick="adjustMobileLoadQty('${escapeHtml(p.codigo)}', 5)">+5</button>
+          <button type="button" class="qty-quick" onclick="adjustMobileLoadQty('${escapeHtml(p.codigo)}', 10)">+10</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function drawMobileLoadProductsList() {
+  if (!$('ml-products-container')) return;
+  $('ml-products-container').innerHTML = renderMobileLoadProductsHtml();
+}
+
+function updateMobileLoadDomInPlace(changedCode = null) {
+  if (!mobileLoadDraft) return;
+  const st = mobileLoadDraft;
+  if (changedCode) {
+    const p = (db.products || []).find(x => x.codigo === changedCode);
+    const entry = st.cart[changedCode];
+    const qty = Number(entry?.qty) || 0;
+    const mode = entry?.presentation || (p && brandOf(p) === 'walker' ? 'unidad' : (p ? unit(p) : 'unidad'));
+    const rowEl = $('ml-row-' + changedCode);
+    if (rowEl) rowEl.classList.toggle('selected', qty > 0);
+    const inpEl = $('ml-inp-' + changedCode);
+    if (inpEl) inpEl.value = String(qty);
+    const subEl = $('ml-sub-' + changedCode);
+    if (subEl) subEl.textContent = qty > 0 ? `Sumando: +${n(qty)} ${mode}${qty === 1 ? '' : 's'}` : '';
+  }
+
+  const items = getMobileLoadCartItems();
+  const totalBultos = items.reduce((s, x) => s + x.qty, 0);
+
+  for (const key of ['nea', 'altamira', 'walker']) {
+    const cnt = items.filter(x => x.brand === key).reduce((s, x) => s + x.qty, 0);
+    const bEl = $('ml-brand-count-' + key);
+    if (bEl) {
+      bEl.textContent = String(cnt);
+      bEl.classList.toggle('hidden', cnt === 0);
+    }
+  }
+
+  const sumWrap = $('ml-cart-summary');
+  if (sumWrap) sumWrap.innerHTML = renderMobileLoadCartSummaryHtml();
+
+  const veh = getVehicleInfo(st.vehicleKey);
+  const footSum = $('ml-footer-summary');
+  if (footSum) {
+    footSum.innerHTML = `<b>${escapeHtml(veh.name)}</b> · ${st.loadedBy ? `Carga de <b>${escapeHtml(st.loadedBy)}</b>` : '<span style="color:#dc2626;font-weight:800">Falta elegir quién carga</span>'} · <b>${items.length}</b> art. (${n(totalBultos)} bultos/unid.)`;
+  }
+  const btn = $('ml-confirm-btn');
+  if (btn) {
+    btn.disabled = items.length === 0;
+    btn.style.opacity = items.length === 0 ? '.45' : '1';
+    btn.textContent = `Confirmar carga en ${veh.name}${st.loadedBy ? ` · ${st.loadedBy}` : ''}${items.length ? ` (${n(totalBultos)})` : ''}`;
+  }
+}
+
+function renderLoadVehicleModal() {
+  if (!mobileLoadDraft) return;
+  const st = mobileLoadDraft;
+  const veh = getVehicleInfo(st.vehicleKey);
   const loaderOpts = getMobileLoaderOptions();
+  const cartItems = getMobileLoadCartItems();
+  const totalBultos = cartItems.reduce((s, x) => s + x.qty, 0);
+
+  const brandButtons = [
+    ['nea', '1. Plásticos del NEA', 'Envases · Varios · Placas', brandLogos.nea, 'NEA'],
+    ['altamira', '2. Altamira', 'Refrig. · Aguas · Placas', brandLogos.altamira, 'ALT'],
+    ['walker', '3. Walker', 'Unidad o Caja', brandLogos.walker, 'WLK']
+  ];
 
   $('modal-root').innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this){mobileLoadDraft=null;closeModal()}">
-      <div class="modal-box" style="text-align:left;max-width:740px">
-        <h2 style="margin:0 0 6px">Cargar Camioneta · Stock Móvil</h2>
-        <p class="muted" style="margin:0 0 10px">Elegí el vehículo y quién está cargando. Si otra persona carga la misma camioneta, su mercadería queda aparte y no se suma.</p>
-
-        <div class="grid" style="grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
-          <label style="margin:0">1. Elegí el vehículo *
-            <select id="ml-vehicle" onchange="mobileLoadDraft.vehicleKey=this.value;renderLoadVehicleModal()" style="font-weight:800">
-              ${MOBILE_VEHICLES.map(v => `<option value="${escapeHtml(v.key)}" ${st.vehicleKey === v.key ? 'selected' : ''}>${escapeHtml(v.name)}</option>`).join('')}
-            </select>
-          </label>
-          <label style="margin:0">2. ¿Quién está cargando? *
-            <select id="ml-loader" onchange="mobileLoadDraft.loadedBy=this.value;renderLoadVehicleModal()" style="font-weight:800;border-color:${st.loadedBy ? '#276749' : '#992626'}">
-              <option value="">-- Seleccioná quién carga --</option>
-              ${loaderOpts.map(name => `<option value="${escapeHtml(name)}" ${st.loadedBy === name ? 'selected' : ''}>${escapeHtml(name)}</option>`).join('')}
-            </select>
-          </label>
-        </div>
-        <label style="margin:0 0 10px">Nota de carga (opcional)
-          <input id="ml-note" placeholder="Ej. Salida ruta Oberá / Carga mañana..." value="${escapeHtml(st.note)}" oninput="mobileLoadDraft.note=this.value">
-        </label>
-
-        <div class="notice" style="margin:8px 0">
-          <div style="font-weight:800;font-size:12px;margin-bottom:6px">3. Sumar artículos a la carga${st.loadedBy ? ` de ${escapeHtml(st.loadedBy)}` : ''}:</div>
-          <div style="display:grid;grid-template-columns:130px 1fr;gap:6px;margin-bottom:6px">
-            <select onchange="mobileLoadDraft.brand=this.value;renderLoadVehicleModal()">
-              <option value="all" ${st.brand === 'all' ? 'selected' : ''}>Todas marcas</option>
-              <option value="nea" ${st.brand === 'nea' ? 'selected' : ''}>1. Plást. NEA</option>
-              <option value="altamira" ${st.brand === 'altamira' ? 'selected' : ''}>2. Altamira</option>
-              <option value="walker" ${st.brand === 'walker' ? 'selected' : ''}>3. Walker</option>
-            </select>
-            <input id="ml-prod-search" placeholder="Buscar producto por nombre o código..." value="${escapeHtml(st.search)}" oninput="mobileLoadDraft.search=this.value;renderLoadVehicleModal(true)">
+      <div class="modal-box" style="text-align:left;max-width:980px;width:96vw;max-height:94vh;padding:0;display:flex;flex-direction:column;overflow:hidden">
+        <!-- HEADER FIJO -->
+        <div style="background:#27303f;color:#fff;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:2px solid #992626">
+          <div>
+            <h2 style="margin:0;color:#fff;font-size:17px">🚚 Cargar Camioneta · Stock Móvil</h2>
+            <div style="font-size:12px;color:#cbd5e1">Elegí el vehículo, quién está cargando y tocá ＋ / +5 / +10 en los productos igual que en Nuevo pedido.</div>
           </div>
-          <div style="display:grid;grid-template-columns:1fr 110px 80px auto;gap:6px;align-items:center">
-            <select id="ml-prod-code" onchange="updateMobileLoadPresOptions()">
-              ${filteredProds.map(p => `<option value="${escapeHtml(p.codigo)}">${escapeHtml(p.nombre)} (${escapeHtml(p.codigo)})</option>`).join('')}
-            </select>
-            <select id="ml-prod-pres">
-              <option value="unidad">unidad</option>
-              <option value="caja">caja</option>
-              <option value="bolsón">bolsón</option>
-              <option value="pack">pack</option>
-            </select>
-            <input type="number" id="ml-prod-qty" min="1" step="1" value="1">
-            <button type="button" class="btn primary" onclick="addItemToMobileLoadDraft()">+ Sumar</button>
+          <button type="button" class="btn" onclick="mobileLoadDraft=null;closeModal()">✕ Cerrar</button>
+        </div>
+
+        <!-- CUERPO SCROLLEABLE -->
+        <div id="ml-modal-body" style="padding:10px 12px;overflow-y:auto;flex:1;background:#f1f5f9">
+          <!-- 1. VEHÍCULO + 2. QUIÉN ESTÁ CARGANDO -->
+          <div class="card" style="padding:9px 11px;margin:0 0 8px;border:1.5px solid ${st.loadedBy ? '#276749' : '#992626'}">
+            <div style="margin-bottom:8px">
+              <div style="font-weight:800;font-size:12px;color:#334155;margin-bottom:5px">1. Elegí el vehículo a cargar:</div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px">
+                ${MOBILE_VEHICLES.map(v => `
+                  <button type="button" class="btn ${st.vehicleKey === v.key ? 'primary' : ''}" style="padding:6px 12px;font-size:12.5px;font-weight:800" onclick="mobileLoadDraft.vehicleKey='${escapeHtml(v.key)}';renderLoadVehicleModal()">
+                    ${st.vehicleKey === v.key ? '✓ ' : ''}${escapeHtml(v.name)}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <div style="margin-bottom:8px">
+              <div style="font-weight:800;font-size:12px;color:${st.loadedBy ? '#14532d' : '#992626'};margin-bottom:5px">
+                2. ¿Quién está cargando? * <span class="muted" style="font-weight:500">(cada persona aparece por separado en la camioneta, no se suma)</span>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px">
+                ${loaderOpts.map(name => {
+                  const isSel = st.loadedBy === name;
+                  const safeName = JSON.stringify(name).replace(/"/g, '&quot;');
+                  return `
+                    <button type="button" class="btn ${isSel ? 'primary' : ''}" style="padding:6px 12px;font-size:12.5px;font-weight:800;${isSel ? 'background:#276749!important;border-color:#22543d!important' : ''}" onclick="mobileLoadDraft.loadedBy=${safeName};renderLoadVehicleModal()">
+                      ${isSel ? '👤 ✓ ' : '👤 '}${escapeHtml(name)}
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+
+            <input id="ml-note" placeholder="Nota de carga (opcional · ej. Salida ruta Oberá / Carga mañana...)" value="${escapeHtml(st.note)}" oninput="mobileLoadDraft.note=this.value" style="margin:0">
+          </div>
+
+          <!-- RESUMEN DE ARTÍCULOS SUMADOS -->
+          <div id="ml-cart-summary">
+            ${renderMobileLoadCartSummaryHtml()}
+          </div>
+
+          <!-- 3. SELECTOR DE PRODUCTOS IGUAL QUE NUEVO PEDIDO -->
+          <div class="card" style="padding:8px 10px;margin:0">
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
+              <div class="brand-giant-grid" style="margin:0;flex:2;min-width:280px">
+                ${brandButtons.map(([key, title, sub, img, icon]) => {
+                  const countInBrand = cartItems.filter(x => x.brand === key).reduce((s, x) => s + x.qty, 0);
+                  return `
+                    <button type="button" class="brand-giant ${st.brand === key ? 'active' : ''}" onclick="mobileLoadDraft.brand='${key}';renderLoadVehicleModal()">
+                      <div class="b-icon">${img ? `<img src="${img}" alt="${escapeHtml(title)}">` : icon}</div>
+                      <div style="flex:1;min-width:0">
+                        <strong>${escapeHtml(title)} <span id="ml-brand-count-${key}" class="pill entregado ${countInBrand ? '' : 'hidden'}">${countInBrand}</span></strong>
+                        <small>${escapeHtml(sub)}</small>
+                      </div>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+              <div style="display:flex;gap:5px;flex:1.2;min-width:220px;align-items:center">
+                <input id="ml-prod-search" class="big-search" style="flex:1" placeholder="Buscar producto por nombre o código..." value="${escapeHtml(st.search)}" oninput="mobileLoadDraft.search=this.value;drawMobileLoadProductsList()">
+              </div>
+            </div>
+
+            ${st.brand === 'walker' ? `
+              <div class="subtabs" style="margin:4px 0 6px">
+                ${[
+                  ['all', 'Todos Walker'],
+                  ['Walker - Perfumería', 'Perfumería'],
+                  ['Walker - Limpieza', 'Limpieza'],
+                  ['Walker - Aditivos', 'Aditivos'],
+                  ['Walker - Accesorios', 'Accesorios']
+                ].map(([k, lbl]) => `<button type="button" class="subtab ${st.walkerSub === k ? 'active' : ''}" style="padding:4px 10px;font-size:12px" onclick="mobileLoadDraft.walkerSub='${k}';renderLoadVehicleModal()">${lbl}</button>`).join('')}
+              </div>
+            ` : ''}
+
+            <div id="ml-products-container">
+              ${renderMobileLoadProductsHtml()}
+            </div>
           </div>
         </div>
 
-        <h3 style="margin:10px 0 6px">Artículos a cargar (${st.items.length}):</h3>
-        <div class="scroll" style="max-height:200px;overflow-y:auto">
-          <table>
-            <thead>
-              <tr>
-                <th>Producto</th>
-                <th>Presentación</th>
-                <th>Cantidad</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              ${st.items.length ? st.items.map((it, idx) => `
-                <tr>
-                  <td><b>${escapeHtml(it.name)}</b> <span class="muted">(${escapeHtml(it.code)})</span></td>
-                  <td>${escapeHtml(it.presentation)}</td>
-                  <td><b>${n(it.qty)}</b></td>
-                  <td><button type="button" class="btn danger" style="padding:2px 7px;font-size:11px" onclick="mobileLoadDraft.items.splice(${idx},1);renderLoadVehicleModal()">✕</button></td>
-                </tr>
-              `).join('') : '<tr><td colspan="4" class="muted">Todavía no sumaste artículos. Seleccioná arriba y tocá "+ Sumar".</td></tr>'}
-            </tbody>
-          </table>
-        </div>
-
-        <div class="actions" style="margin-top:12px">
-          <button type="button" class="btn primary big-btn" style="flex:1" onclick="submitLoadVehicleModal()">Confirmar carga en ${escapeHtml(getVehicleInfo(st.vehicleKey).name)}${st.loadedBy ? ` · ${escapeHtml(st.loadedBy)}` : ''}</button>
-          <button type="button" class="btn big-btn" onclick="mobileLoadDraft=null;closeModal()">Cancelar</button>
+        <!-- FOOTER FIJO ESTILO NUEVO PEDIDO -->
+        <div style="padding:10px 14px;background:#fff;border-top:2px solid #cbd5e1;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div id="ml-footer-summary" style="font-size:13px;color:#1e293b">
+            <b>${escapeHtml(veh.name)}</b> · ${st.loadedBy ? `Carga de <b>${escapeHtml(st.loadedBy)}</b>` : '<span style="color:#dc2626;font-weight:800">Falta elegir quién carga</span>'} · <b>${cartItems.length}</b> art. (${n(totalBultos)} bultos/unid.)
+          </div>
+          <div class="actions">
+            <button type="button" id="ml-confirm-btn" class="btn primary big-btn" style="background:#276749!important;border-color:#22543d!important;${!cartItems.length ? 'opacity:.45' : ''}" ${!cartItems.length ? 'disabled' : ''} onclick="submitLoadVehicleModal()">
+              Confirmar carga en ${escapeHtml(veh.name)}${st.loadedBy ? ` · ${escapeHtml(st.loadedBy)}` : ''}${cartItems.length ? ` (${n(totalBultos)})` : ''}
+            </button>
+            <button type="button" class="btn big-btn" onclick="mobileLoadDraft=null;closeModal()">Cancelar</button>
+          </div>
         </div>
       </div>
     </div>
   `;
-  updateMobileLoadPresOptions();
-}
-
-function updateMobileLoadPresOptions() {
-  const code = $('ml-prod-code')?.value;
-  const p = (db.products || []).find(x => x.codigo === code);
-  const sel = $('ml-prod-pres');
-  if (!p || !sel) return;
-  if (brandOf(p) === 'walker') {
-    sel.innerHTML = `<option value="caja">caja</option><option value="unidad" selected>unidad</option>`;
-  } else {
-    const u = unit(p);
-    sel.innerHTML = `<option value="${escapeHtml(u)}" selected>${escapeHtml(u)}</option>`;
-  }
-}
-
-function addItemToMobileLoadDraft() {
-  if (!mobileLoadDraft) return;
-  const code = $('ml-prod-code')?.value;
-  const pres = $('ml-prod-pres')?.value || 'unidad';
-  const qty = Math.max(1, Math.floor(Number($('ml-prod-qty')?.value) || 0));
-  const p = (db.products || []).find(x => x.codigo === code);
-  if (!p || qty < 1) return toast('Seleccioná un producto y una cantidad válida');
-  const existing = mobileLoadDraft.items.find(x => x.code === p.codigo && x.presentation === pres);
-  if (existing) existing.qty += qty;
-  else mobileLoadDraft.items.push({ code: p.codigo, name: p.nombre, presentation: pres, qty });
-  renderLoadVehicleModal();
 }
 
 function submitLoadVehicleModal() {
   if (!mobileLoadDraft) return;
-  const loadedBy = String($('ml-loader')?.value || mobileLoadDraft.loadedBy || '').trim();
-  if (!loadedBy) return toast('Seleccioná quién está cargando la camioneta (ej. Potchka)');
-  // Si el usuario seleccionó un producto pero no tocó "+ Sumar", lo sumamos automáticamente si la lista está vacía
-  if (!mobileLoadDraft.items.length) {
-    const code = $('ml-prod-code')?.value;
-    const pres = $('ml-prod-pres')?.value || 'unidad';
-    const qty = Math.max(1, Math.floor(Number($('ml-prod-qty')?.value) || 0));
-    const p = (db.products || []).find(x => x.codigo === code);
-    if (p && qty >= 1) {
-      mobileLoadDraft.items.push({ code: p.codigo, name: p.nombre, presentation: pres, qty });
-    }
+  const loadedBy = String(mobileLoadDraft.loadedBy || '').trim();
+  if (!loadedBy) {
+    if ($('ml-modal-body')) $('ml-modal-body').scrollTop = 0;
+    return toast('Seleccioná arriba quién está cargando la camioneta (ej. Potchka)');
   }
-  if (!mobileLoadDraft.items.length) return toast('Sumá al menos un artículo para cargar en la camioneta');
+  const items = getMobileLoadCartItems();
+  if (!items.length) return toast('Sumá al menos un artículo para cargar en la camioneta');
   const veh = getVehicleInfo(mobileLoadDraft.vehicleKey);
   const note = String($('ml-note')?.value || mobileLoadDraft.note || '').trim();
   const payload = {
@@ -9331,7 +9556,7 @@ function submitLoadVehicleModal() {
     vehicle_name: veh.name,
     loaded_by: loadedBy,
     note,
-    lines: mobileLoadDraft.items.map(it => ({ code: it.code, qty: it.qty, presentation: it.presentation }))
+    lines: items.map(it => ({ code: it.code, qty: it.qty, presentation: it.presentation }))
   };
   command('mobile_stock_load', payload, () => {
     mobileStockState.vehicleKey = veh.key;
