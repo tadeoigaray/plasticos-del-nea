@@ -1210,6 +1210,7 @@ const initial = () => ({
   routes: [],
   vehicles: [],
   clients: [],
+  reparto_clients: [],
   sales_orders: [],
   visits: [],
   tours: []
@@ -1927,13 +1928,42 @@ function matchesSellerName(recordSellerName, target) {
   return r === t || r.includes(t) || t.includes(r);
 }
 
-// Todos los rangos comparten y ven todos los clientes, pedidos, visitas y totales de la página
+// Privacidad por vendedor:
+// - Dueño / Moderador ve TODO
+// - Repartidor ve los clientes de Reparto
+// - Viajante (Mónica, Potchka, etc.) ve ÚNICAMENTE sus propios clientes, pedidos, Cuentas Corrientes y Stock móvil
+//   (en Reparto puede ver los pedidos pendientes del otro vendedor para entregar)
+function isOwnSellerRecord(sellerId, sellerName) {
+  if (!user) return false;
+  if (user.role !== 'Viajante') return true;
+  if (sellerId && user.id && String(sellerId) === String(user.id)) return true;
+  if (sellerName && matchesSellerName(sellerName, user.name)) return true;
+  return false;
+}
+
 function canSeeClient(c) {
-  return !!user && !!c;
+  if (!user || !c) return false;
+  if (user.role === 'Viajante') {
+    return isOwnSellerRecord(c.seller_id, c.seller_name);
+  }
+  return true;
 }
 
 function visibleClients() {
-  return (db.clients || []).filter(c => c.active !== false);
+  return (db.clients || []).filter(c => c.active !== false && canSeeClient(c));
+}
+
+function findClientForReparto(clientId, clientName = '') {
+  const pool = [...(db.clients || []), ...(db.reparto_clients || [])];
+  if (clientId) {
+    const byId = pool.find(c => c.id === clientId);
+    if (byId) return byId;
+  }
+  if (clientName) {
+    const k = String(clientName).trim().toLocaleLowerCase('es-AR');
+    return pool.find(c => String(c.name || '').trim().toLocaleLowerCase('es-AR') === k) || null;
+  }
+  return null;
 }
 
 // Resumen comercial y de pagos de un cliente
@@ -3336,6 +3366,7 @@ async function loadRemote() {
     trips: d.trips || [],
     vehicles: d.vehicles || [],
     clients: rawClients,
+    reparto_clients: d.reparto_clients || [],
     sales_orders: rawOrders,
     visits: (d.visits || (testMode ? seed.visits : [])).filter(v => v.reason !== '__DELETED__' && isNotDeleted(v.id)),
     tours: (d.tours || (testMode ? seed.tours : [])).filter(t => t.notes !== '__DELETED__' && isNotDeleted(t.id))
@@ -6122,7 +6153,7 @@ function handleClientPhotoFileSelected(inputEl, previewId) {
 }
 
 function viewClientPhotoModal(clientId) {
-  const c = (db.clients || []).find(x => x.id === clientId);
+  const c = findClientForReparto(clientId);
   if (!c || !c.photo_data) return toast('Este cliente todavía no tiene foto del local cargada');
   $('modal-root').innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
@@ -6492,7 +6523,7 @@ function openRepartoEditOrderModal(orderId) {
   const o = (db.sales_orders || []).find(x => x.id === orderId);
   if (!o) return toast('Pedido no encontrado');
   if (o.stock_discounted) return toast('Este pedido ya descontó stock y no puede editarse');
-  const cli = (db.clients || []).find(c => c.id === o.client_id) || { name: o.client_name };
+  const cli = findClientForReparto(o.client_id, o.client_name) || { name: o.client_name };
   repartoEditState = {
     orderId: o.id,
     orderNumber: o.order_number || '',
@@ -6776,7 +6807,7 @@ function repartoPage(onlyBody = false) {
             </thead>
             <tbody>
               ${grp.orders.map(o => {
-                const cli = (db.clients || []).find(c => c.id === o.client_id) || (db.clients || []).find(c => String(c.name || '').trim().toLocaleLowerCase('es-AR') === String(o.client_name || '').trim().toLocaleLowerCase('es-AR'));
+                const cli = findClientForReparto(o.client_id, o.client_name);
                 const rEfect = Math.round((Number(o.total_amount) || 0) * 100) / 100;
                 const rTrans = Math.round(rEfect * 1.10 * 100) / 100;
                 const gmapsUrl = cli ? buildGoogleMapsUrl(cli, 'dir') : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent((o.client_name || '') + ' ' + (o.locality || '') + ' Misiones')}`;
@@ -7406,12 +7437,14 @@ function getFilteredSalesData() {
   const toTs = statsFilter.to ? new Date(statsFilter.to + 'T23:59:59').getTime() : Infinity;
   const qProd = String(statsFilter.product || '').trim().toLocaleLowerCase('es-AR');
 
+  const isViajante = user?.role === 'Viajante';
   const orders = [];
   for (const o of db.sales_orders || []) {
     if (o.status === 'cancelado' || o.status === 'borrador') continue;
+    if (isViajante && !isOwnSellerRecord(o.seller_id, o.seller_name)) continue;
     const ts = new Date(o.created_at).getTime();
     if (ts < fromTs || ts > toTs) continue;
-    if (statsFilter.seller !== 'all' && !matchesSellerName(o.seller_name, statsFilter.seller)) continue;
+    if (!isViajante && statsFilter.seller !== 'all' && !matchesSellerName(o.seller_name, statsFilter.seller)) continue;
     if (statsFilter.locality !== 'all' && (o.locality || '') !== statsFilter.locality) continue;
     if (statsFilter.client !== 'all' && o.client_id !== statsFilter.client) continue;
 
@@ -7426,9 +7459,10 @@ function getFilteredSalesData() {
   }
 
   const visits = (db.visits || []).filter(v => {
+    if (isViajante && !isOwnSellerRecord(v.seller_id, v.seller_name)) return false;
     const ts = new Date(v.visited_at).getTime();
     if (ts < fromTs || ts > toTs) return false;
-    if (statsFilter.seller !== 'all' && !matchesSellerName(v.seller_name, statsFilter.seller)) return false;
+    if (!isViajante && statsFilter.seller !== 'all' && !matchesSellerName(v.seller_name, statsFilter.seller)) return false;
     if (statsFilter.locality !== 'all' && (v.locality || '') !== statsFilter.locality) return false;
     if (statsFilter.client !== 'all' && v.client_id !== statsFilter.client) return false;
     return true;
@@ -7491,12 +7525,14 @@ function statsPage() {
         <label>Hasta fecha
           <input type="date" value="${escapeHtml(statsFilter.to)}" onchange="statsFilter.to=this.value;statsPage()">
         </label>
+        ${user?.role !== 'Viajante' ? `
         <label>Viajante
           <select onchange="statsFilter.seller=this.value;statsPage()">
             <option value="all" ${statsFilter.seller === 'all' ? 'selected' : ''}>Todos (Mónica, Potchka, Lautaro, Tadeo)</option>
             ${SELLERS.map(s => `<option value="${s}" ${statsFilter.seller === s ? 'selected' : ''}>${s}</option>`).join('')}
           </select>
         </label>
+        ` : ''}
         <label>Localidad
           <select onchange="statsFilter.locality=this.value;statsPage()">
             <option value="all">Todas las localidades</option>
@@ -8399,12 +8435,13 @@ function sendSalesOrderToTotals(orderId) {
 
 // 2. GESTIÓN DE CLIENTES Y RECORRIDOS (ESTILO TABLA HISTORIAL)
 function renderCommercialClientsTab() {
+  const isViajante = user?.role === 'Viajante';
   const clients = visibleClients().slice().sort((a, b) => a.name.localeCompare(b.name, 'es'));
   const localities = [...new Set(clients.map(c => c.locality).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
   const q = String(commFilter.search || '').trim().toLocaleLowerCase('es-AR');
 
   const filtered = clients.filter(c => {
-    if (commFilter.seller !== 'all' && !matchesSellerName(c.seller_name, commFilter.seller)) return false;
+    if (!isViajante && commFilter.seller !== 'all' && !matchesSellerName(c.seller_name, commFilter.seller)) return false;
     if (commFilter.locality !== 'all' && (c.locality || '') !== commFilter.locality) return false;
     const fin = getClientFinancialSummary(c.id);
     if (commFilter.payment === 'pendiente' && fin.pendingOrdersCount === 0) return false;
@@ -8418,24 +8455,29 @@ function renderCommercialClientsTab() {
     return (c.name + ' ' + (c.locality || '') + ' ' + (c.address || '') + ' ' + (c.seller_name || '')).toLocaleLowerCase('es-AR').includes(q);
   });
 
-  const visits = (db.visits || []).slice().sort((a, b) => new Date(b.visited_at) - new Date(a.visited_at));
+  const visits = (db.visits || [])
+    .filter(v => !isViajante || isOwnSellerRecord(v.seller_id, v.seller_name))
+    .slice()
+    .sort((a, b) => new Date(b.visited_at) - new Date(a.visited_at));
 
   return `
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
         <div>
-          <h2 style="margin:0">Clientes, Estado de Pago y Recorridos</h2>
-          <p class="muted" style="margin:2px 0 0">Listado de clientes por viajante, visitas, compras y estado de pago.</p>
+          <h2 style="margin:0">${isViajante ? `Mis Clientes y Recorridos (${escapeHtml(user.name)})` : 'Clientes, Estado de Pago y Recorridos'}</h2>
+          <p class="muted" style="margin:2px 0 0">${isViajante ? 'Aquí ves únicamente tus clientes asignados.' : 'Listado de clientes por viajante, visitas, compras y estado de pago.'}</p>
         </div>
         <button class="btn primary" onclick="openNewClientQuickModal()">Nuevo Cliente</button>
       </div>
 
       <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(185px,1fr));margin-bottom:12px">
         <input id="comm-clients-search" placeholder="Buscar cliente o localidad..." value="${escapeHtml(commFilter.search)}" oninput="commFilter.search=this.value;commercialPage(true)">
+        ${!isViajante ? `
         <select onchange="commFilter.seller=this.value;commercialPage()">
           <option value="all" ${commFilter.seller === 'all' ? 'selected' : ''}>Todos los viajantes</option>
           ${SELLERS.map(s => `<option value="${s}" ${commFilter.seller === s ? 'selected' : ''}>${s}</option>`).join('')}
         </select>
+        ` : ''}
         <select onchange="commFilter.locality=this.value;commercialPage()">
           <option value="all">Todas las localidades</option>
           ${localities.map(l => `<option value="${escapeHtml(l)}" ${commFilter.locality === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
@@ -8753,6 +8795,7 @@ function logisticsClientOptions() {
 
 // Convierte únicamente los pedidos que fueron enviados explícitamente con "Pasar a Totales" (o.in_totals === true) en ítems de Totales
 function getAutoTotalsFromSalesOrders(locFilter = 'all', sellerFilter = 'all') {
+  const isViajante = user?.role === 'Viajante';
   const selectedLocs = Array.isArray(locFilter)
     ? locFilter.map(s => String(s || '').trim()).filter(Boolean)
     : (locFilter && locFilter !== 'all' ? [String(locFilter).trim()] : []);
@@ -8761,8 +8804,9 @@ function getAutoTotalsFromSalesOrders(locFilter = 'all', sellerFilter = 'all') {
   const validOrders = (db.sales_orders || [])
     .filter(o => o.status !== 'cancelado' && o.status !== 'anulado' && o.status !== 'borrador' && !!o.in_totals)
     .filter(o => {
+      if (isViajante && !isOwnSellerRecord(o.seller_id, o.seller_name)) return false;
       if (selectedLocKeys.size > 0 && !selectedLocKeys.has(String(o.locality || 'Sin localidad').trim().toLocaleLowerCase('es-AR'))) return false;
-      if (sellerFilter !== 'all' && !matchesSellerName(o.seller_name, sellerFilter)) return false;
+      if (!isViajante && sellerFilter !== 'all' && !matchesSellerName(o.seller_name, sellerFilter)) return false;
       return true;
     })
     .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
@@ -9050,10 +9094,12 @@ function logisticsClientDetails(items, allowRemove) {
 
 function totalsPage() {
   if (!checkAccess('totals')) return;
+  const isViajante = user?.role === 'Viajante';
 
   const inTotalsOrders = (db.sales_orders || [])
     .filter(o => o.status !== 'cancelado' && o.status !== 'anulado' && o.status !== 'borrador' && !!o.in_totals)
-    .filter(o => totalsFilter.seller === 'all' || matchesSellerName(o.seller_name, totalsFilter.seller));
+    .filter(o => !isViajante || isOwnSellerRecord(o.seller_id, o.seller_name))
+    .filter(o => isViajante || totalsFilter.seller === 'all' || matchesSellerName(o.seller_name, totalsFilter.seller));
   const locCounts = new Map();
   for (const o of inTotalsOrders) {
     const loc = String(o.locality || 'Sin localidad').trim() || 'Sin localidad';
@@ -9064,8 +9110,11 @@ function totalsPage() {
     .filter(sel => allOrderLocalities.some(l => l.toLocaleLowerCase('es-AR') === String(sel || '').trim().toLocaleLowerCase('es-AR')));
   const selectedLocKeySet = new Set(totalsFilter.localities.map(s => String(s || '').trim().toLocaleLowerCase('es-AR')));
 
-  const autoData = getAutoTotalsFromSalesOrders(totalsFilter.localities, totalsFilter.seller);
-  const pendingToPassCount = (db.sales_orders || []).filter(o => o.status !== 'cancelado' && o.status !== 'anulado' && o.status !== 'borrador' && !o.in_totals).length;
+  const autoData = getAutoTotalsFromSalesOrders(totalsFilter.localities, isViajante ? user.name : totalsFilter.seller);
+  const pendingToPassCount = (db.sales_orders || [])
+    .filter(o => o.status !== 'cancelado' && o.status !== 'anulado' && o.status !== 'borrador' && !o.in_totals)
+    .filter(o => !isViajante || isOwnSellerRecord(o.seller_id, o.seller_name))
+    .length;
 
   const zone = totalLines[0]?.dest || '';
   const saved = (db.totals || []).slice().reverse().map(t => {
@@ -9120,12 +9169,14 @@ function totalsPage() {
                  <button type="button" class="btn" style="padding:3px 9px;font-size:11.5px" onclick="clearTotalsLocalities()">Ver todas (${allOrderLocalities.length})</button>`
               : `<span class="pill confirmado">Mostrando todas las zonas (${allOrderLocalities.length})</span>`}
           </div>
+          ${!isViajante ? `
           <label style="margin:0;display:flex;align-items:center;gap:6px;font-size:12.5px">Viajante:
             <select style="width:auto;min-width:160px;margin:0" onchange="totalsFilter.seller=this.value;totalsPage()">
               <option value="all" ${totalsFilter.seller === 'all' ? 'selected' : ''}>Todos los viajantes</option>
               ${SELLERS.map(s => `<option value="${s}" ${totalsFilter.seller === s ? 'selected' : ''}>${s}</option>`).join('')}
             </select>
           </label>
+          ` : ''}
         </div>
 
         ${allOrderLocalities.length ? `
@@ -10094,10 +10145,13 @@ function getVehicleInfo(key) {
 }
 
 function getTruckLoaders(vehicleKey) {
+  const isViajante = user?.role === 'Viajante';
   const set = new Set();
   for (const x of db.mobile_stock || []) {
     if (x.vehicle_key === vehicleKey && Number(x.qty) > 0) {
-      set.add(String(x.loaded_by || 'General').trim() || 'General');
+      const lb = String(x.loaded_by || 'General').trim() || 'General';
+      if (isViajante && !matchesSellerName(lb, user.name)) continue;
+      set.add(lb);
     }
   }
   return Array.from(set).sort((a, b) => {
@@ -10109,9 +10163,10 @@ function getTruckLoaders(vehicleKey) {
 
 function mobileStockPage(onlyBody = false) {
   if (!checkAccess('mobile_stock')) return;
+  const isViajante = user?.role === 'Viajante';
   const curVeh = getVehicleInfo(mobileStockState.vehicleKey);
-  const allStock = db.mobile_stock || [];
-  const allMoves = db.mobile_stock_moves || [];
+  const allStock = (db.mobile_stock || []).filter(x => !isViajante || matchesSellerName(x.loaded_by, user.name));
+  const allMoves = (db.mobile_stock_moves || []).filter(m => !isViajante || matchesSellerName(m.loaded_by || m.by, user.name));
 
   const curVehRowsAll = allStock.filter(x => x.vehicle_key === curVeh.key && Number(x.qty) > 0);
   const curVehLoaders = getTruckLoaders(curVeh.key);
@@ -10302,9 +10357,10 @@ function mobileStockPage(onlyBody = false) {
 
 function openLoadVehicleModal(preselectKey = null, preselectLoader = '') {
   const vk = preselectKey || mobileStockState.vehicleKey || 'sprinter_negra';
+  const lockedLoader = user?.role === 'Viajante' ? String(user.name || '').trim() : String(preselectLoader || '').trim();
   mobileLoadDraft = {
     vehicleKey: vk,
-    loadedBy: String(preselectLoader || '').trim(),
+    loadedBy: lockedLoader,
     brand: 'nea',
     walkerSub: 'all',
     search: '',
@@ -10591,8 +10647,11 @@ function renderLoadVehicleModal() {
 
             <div style="margin-bottom:8px">
               <div style="font-weight:800;font-size:12px;color:${st.loadedBy ? '#14532d' : '#992626'};margin-bottom:5px">
-                2. ¿Quién está cargando? * <span class="muted" style="font-weight:500">(cada persona aparece por separado en la camioneta, no se suma)</span>
+                2. ¿Quién está cargando? * <span class="muted" style="font-weight:500">${user?.role === 'Viajante' ? '(carga privada de tu cuenta)' : '(cada persona aparece por separado en la camioneta, no se suma)'}</span>
               </div>
+              ${user?.role === 'Viajante' ? `
+                <span class="pill entregado" style="padding:6px 12px;font-size:13px">👤 Cargando como: <b>${escapeHtml(user.name)}</b></span>
+              ` : `
               <div style="display:flex;flex-wrap:wrap;gap:6px">
                 ${loaderOpts.map(name => {
                   const isSel = st.loadedBy === name;
@@ -10604,6 +10663,7 @@ function renderLoadVehicleModal() {
                   `;
                 }).join('')}
               </div>
+              `}
             </div>
 
             <input id="ml-note" placeholder="Nota de carga (opcional · ej. Salida ruta Oberá / Carga mañana...)" value="${escapeHtml(st.note)}" oninput="mobileLoadDraft.note=this.value" style="margin:0">
@@ -10701,9 +10761,15 @@ function submitLoadVehicleModal() {
 let mobileDeductDraft = null;
 
 function getTruckLoadedStock(vehicleKey, loadedBy = '') {
-  const lbFilter = String(loadedBy || '').trim();
+  const isViajante = user?.role === 'Viajante';
+  const lbFilter = isViajante ? String(user.name || '').trim() : String(loadedBy || '').trim();
   return (db.mobile_stock || [])
-    .filter(x => x.vehicle_key === vehicleKey && Number(x.qty) > 0 && (!lbFilter || (String(x.loaded_by || 'General').trim() || 'General') === lbFilter))
+    .filter(x => {
+      if (x.vehicle_key !== vehicleKey || Number(x.qty) <= 0) return false;
+      const lb = String(x.loaded_by || 'General').trim() || 'General';
+      if (isViajante) return matchesSellerName(lb, user.name);
+      return !lbFilter || lb === lbFilter;
+    })
     .map(x => {
       const p = (db.products || []).find(pr => pr.codigo === x.code) || { codigo: x.code, nombre: x.code };
       return {
@@ -11296,6 +11362,7 @@ let ccFilter = {
 };
 
 function buildCuentasCorrientesAccounts() {
+  const isViajante = user?.role === 'Viajante';
   const accountsMap = new Map();
 
   function getOrCreateAccount(clientId, clientName, locality, sellerName) {
@@ -11308,6 +11375,7 @@ function buildCuentasCorrientesAccounts() {
         clientId: cliObj?.id || clientId || null,
         clientName: cliObj?.name || clientName || 'Sin cliente',
         locality: cliObj?.locality || locality || '—',
+        sellerId: cliObj?.seller_id || null,
         sellerName: cliObj?.seller_name || sellerName || '—',
         orders: [],
         payments: [],
@@ -11324,6 +11392,7 @@ function buildCuentasCorrientesAccounts() {
   for (const o of (db.sales_orders || [])) {
     if (o.status === 'cancelado' || o.status === 'anulado' || o.status === 'borrador') continue;
     if (o.payment_status !== 'cuenta_corriente') continue;
+    if (isViajante && !isOwnSellerRecord(o.seller_id, o.seller_name)) continue;
     const acc = getOrCreateAccount(o.client_id, o.client_name, o.locality, o.seller_name);
     const total = Number(o.total_amount) || 0;
     const initPay = Number(o.cc_initial_payment) || 0;
@@ -11335,6 +11404,12 @@ function buildCuentasCorrientesAccounts() {
   }
 
   for (const pay of (db.cc_payments || [])) {
+    if (isViajante) {
+      const cli = (pay.client_id && (db.clients || []).find(c => c.id === pay.client_id))
+        || (db.clients || []).find(c => normalizeLocKey(c.name) === normalizeLocKey(pay.client_name));
+      if (cli && !canSeeClient(cli)) continue;
+      if (!cli && !matchesSellerName(pay.by, user.name)) continue;
+    }
     const acc = getOrCreateAccount(pay.client_id, pay.client_name, '', '');
     acc.payments.push(pay);
     acc.totalExtraPayments += (Number(pay.amount) || 0);
@@ -11342,30 +11417,33 @@ function buildCuentasCorrientesAccounts() {
     if (!acc.lastActivity || dt > acc.lastActivity) acc.lastActivity = dt;
   }
 
-  const list = Array.from(accountsMap.values()).map(acc => {
-    const totalAbonado = Math.round((acc.totalInitialPayments + acc.totalExtraPayments) * 100) / 100;
-    const saldo = Math.max(0, Math.round((acc.totalOrdersAmount - totalAbonado) * 100) / 100);
-    acc.orders.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-    acc.payments.sort((a, b) => new Date(b.date) - new Date(a.date));
-    return {
-      ...acc,
-      totalOrdersAmount: Math.round(acc.totalOrdersAmount * 100) / 100,
-      totalAbonado,
-      balance: saldo
-    };
-  });
+  const list = Array.from(accountsMap.values())
+    .filter(acc => !isViajante || isOwnSellerRecord(acc.sellerId, acc.sellerName))
+    .map(acc => {
+      const totalAbonado = Math.round((acc.totalInitialPayments + acc.totalExtraPayments) * 100) / 100;
+      const saldo = Math.max(0, Math.round((acc.totalOrdersAmount - totalAbonado) * 100) / 100);
+      acc.orders.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+      acc.payments.sort((a, b) => new Date(b.date) - new Date(a.date));
+      return {
+        ...acc,
+        totalOrdersAmount: Math.round(acc.totalOrdersAmount * 100) / 100,
+        totalAbonado,
+        balance: saldo
+      };
+    });
 
   return list.sort((a, b) => b.balance - a.balance || a.clientName.localeCompare(b.clientName, 'es'));
 }
 
 function cuentasCorrientesPage(onlyBody = false) {
   if (!checkAccess('cuentas_corrientes')) return;
+  const isViajante = user?.role === 'Viajante';
   const allAccounts = buildCuentasCorrientesAccounts();
   const q = String(ccFilter.search || '').trim().toLocaleLowerCase('es-AR');
 
   const filtered = allAccounts.filter(acc => {
     if (ccFilter.onlyWithBalance && acc.balance <= 0) return false;
-    if (ccFilter.seller !== 'all' && !matchesSellerName(acc.sellerName, ccFilter.seller)) return false;
+    if (!isViajante && ccFilter.seller !== 'all' && !matchesSellerName(acc.sellerName, ccFilter.seller)) return false;
     if (q && !(acc.clientName + ' ' + acc.locality + ' ' + acc.sellerName).toLocaleLowerCase('es-AR').includes(q)) return false;
     return true;
   });
@@ -11404,12 +11482,14 @@ function cuentasCorrientesPage(onlyBody = false) {
         </div>
       </div>
 
-      <div class="grid" style="grid-template-columns:2fr 1fr">
+      <div class="grid" style="grid-template-columns:${isViajante ? '1fr' : '2fr 1fr'}">
         <input id="cc-search-inp" placeholder="Buscar cliente o localidad..." value="${escapeHtml(ccFilter.search)}" oninput="ccFilter.search=this.value;cuentasCorrientesPage(true)">
+        ${!isViajante ? `
         <select onchange="ccFilter.seller=this.value;cuentasCorrientesPage()">
           <option value="all" ${ccFilter.seller === 'all' ? 'selected' : ''}>Todos los viajantes</option>
           ${SELLERS.map(s => `<option value="${s}" ${ccFilter.seller === s ? 'selected' : ''}>${s}</option>`).join('')}
         </select>
+        ` : ''}
       </div>
     </div>
 
