@@ -653,20 +653,361 @@ body.mobile-sim .sticky-cart{max-width:418px;margin:0 auto}
 }
 
 @media(max-width:760px){
-  header{padding:10px 12px;min-height:66px;gap:8px}
-  header img{width:110px;height:42px;padding:4px}
-  header .head{gap:8px}
-  header .head b{font-size:15px}
-  header .head small{font-size:10.5px}
-  #who{font-size:11.5px;padding:5px 9px}
-  nav{grid-template-columns:repeat(2,1fr);gap:6px;padding:8px 12px}
-  nav button{font-size:13.5px;padding:10px 8px;min-height:42px}
-  main{padding:14px 12px 110px}
-  .card{padding:14px}
+  header{padding:8px 10px;min-height:52px;gap:6px;flex-wrap:nowrap}
+  header img{width:34px;height:34px;padding:2px}
+  header .head{gap:8px;min-width:0;flex:1}
+  header .head b{font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+  header .head small{display:none}
+  #who{font-size:11px;padding:4px 7px;white-space:nowrap}
+  nav{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:6px 8px}
+  nav button{min-width:0;font-size:11.5px;padding:7px 4px;min-height:38px;line-height:1.15;text-align:center}
+  main{padding:10px 10px 115px}
+  .card{padding:11px}
   .brand-giant-grid{grid-template-columns:1fr}
   .steps-bar{grid-template-columns:1fr;gap:6px}
   .prod-item{flex-direction:column;align-items:stretch}
   .qty-box{justify-content:space-between;background:#f8fafc;border:1px solid #e2e8f0;padding:8px;border-radius:8px}
+}
+
+/* MENÚ HAMBURGUESA (3 LÍNEAS) Y CAJÓN LATERAL */
+.hamburger-btn{
+  width:40px;
+  height:38px;
+  border-radius:9px;
+  border:1px solid #475569;
+  background:#334155;
+  color:#fff;
+  display:inline-flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:5px;
+  cursor:pointer;
+  flex-shrink:0;
+  padding:0;
+}
+.hamburger-btn:hover{background:#475569}
+.hamburger-btn span{
+  display:block;
+  width:20px;
+  height:2.5px;
+  background:#f8fafc;
+  border-radius:2px;
+}
+.app-drawer-backdrop{
+  position:fixed;
+  inset:0;
+  background:rgba(15,23,42,.58);
+  z-index:300;
+  opacity:0;
+  pointer-events:none;
+  transition:opacity .18s;
+}
+.app-drawer-backdrop.open{
+  opacity:1;
+  pointer-events:auto;
+}
+.app-drawer{
+  position:fixed;
+  top:0;
+  left:0;
+  bottom:0;
+  width:290px;
+  max-width:84vw;
+  background:#ffffff;
+  z-index:310;
+  transform:translateX(-100%);
+  transition:transform .2s ease;
+  display:flex;
+  flex-direction:column;
+  box-shadow:8px 0 30px rgba(0,0,0,.32);
+}
+.app-drawer.open{transform:translateX(0)}
+.app-drawer-head{
+  background:#27303f;
+  color:#f8fafc;
+  padding:14px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  border-bottom:3px solid #992626;
+}
+.app-drawer-list{
+  padding:10px;
+  overflow-y:auto;
+  flex:1;
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+}
+.app-drawer-group{
+  font-size:11px;
+  font-weight:800;
+  text-transform:uppercase;
+  letter-spacing:.05em;
+  color:#64748b;
+  padding:10px 8px 4px;
+}
+.app-drawer-item{
+  border:1px solid transparent;
+  background:transparent;
+  text-align:left;
+  padding:11px 12px;
+  border-radius:10px;
+  font-size:14px;
+  font-weight:700;
+  color:#0f172a;
+  cursor:pointer;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+}
+.app-drawer-item:hover{background:#f1f5f9}
+.app-drawer-item.active{
+  background:#fae8e8;
+  border-color:#e4b4b4;
+  color:#821c1c;
+}
+.app-drawer-foot{
+  padding:10px;
+  border-top:1px solid #e2e8f0;
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:8px;
+}
+
+/* NUEVO PEDIDO ÁGIL (DISEÑO MÓVIL PASO A PASO) */
+.agile-wrap{max-width:860px;margin:0 auto}
+.agile-client-bar{position:relative;margin-bottom:10px}
+.agile-client-row{display:flex;gap:6px;align-items:center}
+.agile-search{
+  width:100%;
+  padding:11px 12px!important;
+  border:1.5px solid #cbd5e1!important;
+  border-radius:11px!important;
+  font-size:15px!important;
+  background:#ffffff!important;
+}
+.agile-client-dd{
+  position:absolute;
+  left:0;
+  right:0;
+  top:calc(100% + 4px);
+  background:#ffffff;
+  border:1.5px solid #992626;
+  border-radius:12px;
+  box-shadow:0 12px 28px rgba(15,23,42,.2);
+  z-index:80;
+  max-height:270px;
+  overflow-y:auto;
+}
+.agile-client-opt{
+  padding:11px 12px;
+  border-bottom:1px solid #eef2f6;
+  cursor:pointer;
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:8px;
+}
+.agile-client-opt:last-child{border-bottom:0}
+.agile-client-opt:hover{background:#fef2f2}
+.agile-client-selected{
+  background:#ffffff;
+  border:2px solid #1e6b43;
+  border-radius:12px;
+  padding:9px 11px;
+  margin-bottom:10px;
+}
+.agile-step-nav{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  margin-bottom:10px;
+}
+.agile-back-btn{
+  border:1.5px solid #cbd5e1;
+  background:#ffffff;
+  color:#1e293b;
+  font-weight:800;
+  font-size:13.5px;
+  padding:8px 12px;
+  border-radius:10px;
+  white-space:nowrap;
+}
+.agile-back-btn:hover{background:#f1f5f9}
+.agile-brand-grid{
+  display:grid;
+  grid-template-columns:1fr;
+  gap:10px;
+}
+@media(min-width:760px){
+  .agile-brand-grid{grid-template-columns:repeat(3,1fr)}
+}
+.agile-brand-card{
+  border:2px solid #cbd5e1;
+  background:#ffffff;
+  border-radius:16px;
+  padding:15px 14px;
+  display:flex;
+  align-items:center;
+  gap:13px;
+  text-align:left;
+  box-shadow:0 2px 6px rgba(15,23,42,.05);
+  transition:.14s;
+}
+.agile-brand-card:hover{border-color:#992626;transform:translateY(-1px)}
+.agile-brand-logo{
+  width:60px;
+  height:60px;
+  border-radius:13px;
+  background:#f8fafc;
+  border:1px solid #e2e8f0;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding:5px;
+  flex-shrink:0;
+  overflow:hidden;
+}
+.agile-brand-logo img{max-width:100%;max-height:100%;object-fit:contain}
+.agile-tile-grid{
+  display:grid;
+  grid-template-columns:repeat(2,1fr);
+  gap:9px;
+}
+@media(min-width:760px){
+  .agile-tile-grid{grid-template-columns:repeat(3,1fr)}
+}
+.agile-tile{
+  border:2px solid #cbd5e1;
+  background:#ffffff;
+  border-radius:14px;
+  padding:14px 12px;
+  text-align:left;
+  display:flex;
+  flex-direction:column;
+  justify-content:space-between;
+  min-height:90px;
+  transition:.12s;
+}
+.agile-tile:hover{border-color:#992626}
+.agile-tile.placa{border-color:#d97706;background:#fffbeb}
+.agile-opt-list{display:flex;flex-direction:column;gap:8px}
+.agile-opt-card{
+  border:2px solid #cbd5e1;
+  background:#ffffff;
+  border-radius:13px;
+  padding:13px 14px;
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:10px;
+  text-align:left;
+}
+.agile-opt-card:hover{border-color:#992626}
+.agile-qty-panel{
+  background:#ffffff;
+  border:2px solid #992626;
+  border-radius:16px;
+  padding:15px 14px;
+}
+.agile-qty-stepper{
+  display:grid;
+  grid-template-columns:62px 1fr 62px;
+  gap:10px;
+  align-items:center;
+  margin:14px 0 10px;
+}
+.agile-step-btn{
+  height:56px;
+  border-radius:13px;
+  border:0;
+  font-size:28px;
+  font-weight:900;
+  color:#ffffff;
+}
+.agile-step-btn.minus{background:#64748b}
+.agile-step-btn.plus{background:#992626}
+.agile-qty-input{
+  height:56px!important;
+  border:2px solid #cbd5e1!important;
+  border-radius:13px!important;
+  text-align:center;
+  font-size:26px!important;
+  font-weight:900!important;
+  background:#ffffff!important;
+}
+.agile-quick-row{
+  display:grid;
+  grid-template-columns:repeat(4,1fr);
+  gap:7px;
+  margin-bottom:14px;
+}
+.agile-quick-chip{
+  border:1.5px solid #cbd5e1;
+  background:#f8fafc;
+  border-radius:10px;
+  padding:9px 4px;
+  font-size:14px;
+  font-weight:800;
+  color:#1e293b;
+}
+.agile-choice-row{display:flex;flex-wrap:wrap;gap:7px}
+.agile-choice-btn{
+  border:2px solid #cbd5e1;
+  background:#ffffff;
+  border-radius:10px;
+  padding:8px 13px;
+  font-size:13px;
+  font-weight:800;
+  color:#1e293b;
+}
+.agile-choice-btn.active{
+  border-color:#0f766e;
+  background:#0f766e;
+  color:#ffffff;
+}
+.agile-add-btn{
+  width:100%;
+  border:0;
+  border-radius:13px;
+  padding:14px 16px;
+  font-size:16px;
+  font-weight:900;
+  color:#ffffff;
+  background:#1e6b43;
+}
+.agile-bottom-bar{
+  position:fixed;
+  bottom:0;
+  left:0;
+  right:0;
+  background:#27303f;
+  color:#ffffff;
+  padding:10px 14px;
+  border-top:2.5px solid #992626;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  z-index:85;
+  box-shadow:0 -4px 18px rgba(15,23,42,.25);
+}
+.agile-close-btn{
+  border:0;
+  background:#22c55e;
+  color:#052e16;
+  font-weight:900;
+  font-size:14.5px;
+  padding:11px 16px;
+  border-radius:11px;
+  white-space:nowrap;
+}
+.agile-close-btn:disabled{
+  background:#475569;
+  color:#94a3b8;
+  cursor:not-allowed;
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body>
@@ -686,6 +1027,9 @@ body.mobile-sim .sticky-cart{max-width:418px;margin:0 auto}
 </div>
 <header>
   <div class="head">
+    <button id="menu-drawer-btn" class="hamburger-btn hidden" aria-label="Abrir menú" onclick="toggleAppDrawer(true)">
+      <span></span><span></span><span></span>
+    </button>
     <img alt="Plásticos del NEA" src="data:image/webp;base64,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">
     <div>
       <b>PLÁSTICOS DEL NEA</b>
@@ -699,6 +1043,21 @@ body.mobile-sim .sticky-cart{max-width:418px;margin:0 auto}
   </div>
 </header>
 <nav id="nav" class="hidden"></nav>
+<div id="app-drawer-backdrop" class="app-drawer-backdrop" onclick="toggleAppDrawer(false)"></div>
+<aside id="app-drawer" class="app-drawer">
+  <div class="app-drawer-head">
+    <div>
+      <strong style="font-size:16px">Plásticos del NEA</strong>
+      <div id="app-drawer-user" style="font-size:11.5px;color:#cbd5e1">Todos los apartados</div>
+    </div>
+    <button type="button" onclick="toggleAppDrawer(false)" style="border:0;background:rgba(255,255,255,.16);color:#fff;width:34px;height:34px;border-radius:8px;font-size:18px;cursor:pointer">✕</button>
+  </div>
+  <div id="app-drawer-list" class="app-drawer-list"></div>
+  <div class="app-drawer-foot">
+    <button type="button" class="btn" style="padding:9px" onclick="toggleAppDrawer(false);refreshData()">Actualizar</button>
+    <button type="button" class="btn danger" style="padding:9px" onclick="toggleAppDrawer(false);logout()">Salir</button>
+  </div>
+</aside>
 <div class="login-brands" id="brand-backdrop" aria-hidden="true"><img id="login-logo-nea" alt=""><img id="login-logo-altamira" alt=""><img id="login-logo-walker" alt=""></div>
 <main>
   <div id="auth" class="auth card">
@@ -869,9 +1228,20 @@ let db = initial(),
   busy = false,
   testMode = false;
 
-// Estado del flujo NUEVO PEDIDO (TODO EN 1 SOLA PANTALLA, SIN PASOS INTERMEDIOS)
+// Estado del flujo NUEVO PEDIDO ÁGIL PASO A PASO
 let orderFlow = {
   step: 1,
+  mobileView: 'brands', // 'brands' | 'nea_measures' | 'nea_materials' | 'alt_groups' | 'alt_options' | 'walker_cats' | 'walker_list' | 'frequent' | 'qty' | 'close_order'
+  measureKey: null,
+  altGroupKey: null,
+  walkerCat: null,
+  walkerSearch: '',
+  activeProductCode: null,
+  activeQty: 1,
+  activePres: null,
+  activeColor: '',
+  activeCustomColor: '',
+  clientMoreOpen: false,
   clientId: '',
   brand: 'nea', // 'nea' | 'altamira' | 'walker' | 'all'
   walkerSub: 'all',
@@ -881,11 +1251,13 @@ let orderFlow = {
   visitStatusFilter: 'all', // 'all' | 'visited' | 'not_visited'
   searchProduct: '',
   showFrequentOnly: false,
-  cart: {}, // { [code]: { code, qty, presentation } }
+  cart: {}, // { [key]: { code, qty, presentation, color } }
+  selectedColors: {},
+  openColorPickerCode: null,
   editingOrderId: null,
   notes: '',
-  saleChannel: '', // '' (obligatorio elegir) | 'telefonica' | 'presencial'
-  paymentMode: 'pendiente', // 'pendiente' | 'efectivo' | 'transferencia'
+  saleChannel: 'presencial', // 'presencial' | 'telefonica'
+  paymentMode: 'pendiente', // 'pendiente' | 'efectivo' | 'transferencia_sin_recargo' | 'transferencia' | 'cuenta_corriente'
   receiptData: null,
   receiptName: null,
   clientPickerOpen: false,
@@ -3061,8 +3433,10 @@ function authView() {
   $('auth')?.classList.remove('hidden');
   $('app')?.classList.add('hidden');
   $('nav')?.classList.add('hidden');
+  $('menu-drawer-btn')?.classList.add('hidden');
   $('posadas-top-btn')?.classList.add('hidden');
   $('alem-top-btn')?.classList.add('hidden');
+  toggleAppDrawer(false);
   if ($('auth-title')) $('auth-title').textContent = 'Iniciar sesión';
   if ($('auth-btn')) $('auth-btn').textContent = 'Ingresar';
 }
@@ -3125,21 +3499,13 @@ function enter() {
   $('auth').classList.add('hidden');
   $('app').classList.remove('hidden');
   $('nav').classList.remove('hidden');
-  if (can('posadas')) {
-    $('posadas-top-btn')?.classList.remove('hidden');
-  } else {
-    $('posadas-top-btn')?.classList.add('hidden');
-  }
-  if (can('alem')) {
-    $('alem-top-btn')?.classList.remove('hidden');
-  } else {
-    $('alem-top-btn')?.classList.add('hidden');
-  }
+  $('menu-drawer-btn')?.classList.remove('hidden');
+  // Posadas y Stock Alem ahora viven ordenados dentro del menú de 3 líneas (☰) para dejar la barra superior limpia
+  $('posadas-top-btn')?.classList.add('hidden');
+  $('alem-top-btn')?.classList.add('hidden');
   const displayRole = user.role === 'Soplador' ? 'Repartidor' : user.role;
-  $('who').innerHTML =
-    '<b>' + escapeHtml(user.name) + '</b> · ' + escapeHtml(displayRole) +
-    (can('users') ? ' <button class="btn" style="padding:4px 9px;font-size:11.5px" onclick="go(\'users\')">Personal</button>' : '') +
-    ' <button class="btn" style="padding:4px 9px;font-size:11.5px" onclick="logout()">Salir</button>';
+  $('who').innerHTML = '<b>' + escapeHtml(user.name) + '</b> · ' + escapeHtml(displayRole);
+  if ($('app-drawer-user')) $('app-drawer-user').textContent = `${user.name} · ${displayRole}`;
   restoreDraftFromStorage();
   if (user.role === 'Repartidor' || user.role === 'Soplador') go('reparto');
   else if (can('new_order')) go('new_order');
@@ -3147,18 +3513,58 @@ function enter() {
   else if (can('posadas')) go('posadas');
 }
 
-// SECCIONES PRINCIPALES DEL MENÚ SEGÚN PERMISOS DEL ROL
-const mainSections = [
-  ['new_order', 'Nuevo pedido', 'new_order'],
-  ['map', 'Mapa', 'map'],
-  ['commercial', 'Pedidos y precios', 'commercial'],
-  ['stats', 'Estadísticas', 'stats'],
-  ['totals', 'Totales', 'totals'],
-  ['reparto', 'Reparto (Pendientes)', 'reparto'],
-  ['mobile_stock', 'Stock móvil', 'mobile_stock'],
-  ['cuentas_corrientes', 'Cuentas Corrientes', 'cuentas_corrientes'],
-  ['rendicion', 'Rendición', 'rendicion']
+// SOLO LOS 4 APARTADOS PRINCIPALES ARRIBA — EL RESTO VA DENTRO DEL MENÚ ☰ (3 LÍNEAS)
+const topPrimarySections = [
+  ['new_order', 'Nuevo pedido', 'new_order', '➕'],
+  ['commercial', 'Pedidos y precios', 'commercial', '🧾'],
+  ['totals', 'Totales', 'totals', '📊'],
+  ['reparto', 'Reparto', 'reparto', '🚚']
 ];
+
+const drawerExtraSections = [
+  ['mobile_stock', 'Stock móvil', 'mobile_stock', '🚐'],
+  ['cuentas_corrientes', 'Cuentas Corrientes', 'cuentas_corrientes', '📒'],
+  ['rendicion', 'Rendición', 'rendicion', '💵'],
+  ['map', 'Mapa de clientes', 'map', '🗺️'],
+  ['stats', 'Estadísticas', 'stats', '📈'],
+  ['posadas', 'Stock Posadas', 'posadas', '🏭'],
+  ['alem', 'Stock Alem', 'alem', '🏭'],
+  ['users', 'Personal y Permisos', 'users', '🔐']
+];
+
+function toggleAppDrawer(open) {
+  const d = $('app-drawer');
+  const b = $('app-drawer-backdrop');
+  if (!d || !b) return;
+  const shouldOpen = open === undefined ? !d.classList.contains('open') : !!open;
+  d.classList.toggle('open', shouldOpen);
+  b.classList.toggle('open', shouldOpen);
+}
+
+function renderAppDrawer() {
+  const listEl = $('app-drawer-list');
+  if (!listEl || !user) return;
+  const prim = topPrimarySections.filter(x => can(x[2]));
+  const extra = drawerExtraSections.filter(x => can(x[2]));
+  let html = '';
+  if (prim.length) {
+    html += `<div class="app-drawer-group">Principales</div>`;
+    html += prim.map(x => `
+      <button type="button" class="app-drawer-item ${page === x[0] ? 'active' : ''}" onclick="toggleAppDrawer(false);go('${x[0]}')">
+        <span>${x[3]} ${escapeHtml(x[1])}</span><span style="color:#94a3b8">›</span>
+      </button>
+    `).join('');
+  }
+  if (extra.length) {
+    html += `<div class="app-drawer-group">Más apartados</div>`;
+    html += extra.map(x => `
+      <button type="button" class="app-drawer-item ${page === x[0] ? 'active' : ''}" onclick="toggleAppDrawer(false);go('${x[0]}')">
+        <span>${x[3]} ${escapeHtml(x[1])}</span><span style="color:#94a3b8">›</span>
+      </button>
+    `).join('');
+  }
+  listEl.innerHTML = html;
+}
 
 function togglePosadasArea() {
   if (page === 'posadas') {
@@ -3179,42 +3585,30 @@ function toggleAlemArea() {
 function go(to) {
   if (!checkAccess(to)) return;
   page = to;
+  toggleAppDrawer(false);
 
   const inPosadas = page === 'posadas';
   const inAlem = page === 'alem';
-  const posBtn = $('posadas-top-btn');
-  if (posBtn) {
-    posBtn.classList.toggle('active-posadas', inPosadas);
-    posBtn.innerHTML = inPosadas ? 'Volver' : 'Posadas';
-  }
-  const alemBtn = $('alem-top-btn');
-  if (alemBtn) {
-    alemBtn.classList.toggle('active-posadas', inAlem);
-    alemBtn.innerHTML = inAlem ? 'Volver' : 'Stock Alem';
-  }
   $('sim-posadas')?.classList.toggle('on', inPosadas);
   $('sim-alem')?.classList.toggle('on', inAlem);
   if ($('header-subtitle')) {
     $('header-subtitle').textContent = inPosadas
-      ? 'Módulo Independiente Posadas · Stock Propio (Plásticos del NEA · Altamira · Walker)'
+      ? 'Módulo Independiente Posadas · Stock Propio'
       : inAlem
-        ? 'Módulo Independiente Stock Alem · Stock Propio (Plásticos del NEA · Altamira · Walker)'
+        ? 'Módulo Independiente Stock Alem · Stock Propio'
         : 'Gestión Comercial · Mónica · Potchka · Lautaro · Tadeo';
   }
 
-  if (inPosadas || inAlem) {
+  const allowedTop = topPrimarySections.filter(x => can(x[2]));
+  if (allowedTop.length <= 1) {
     $('nav').classList.add('hidden');
   } else {
-    const allowedTabs = mainSections.filter(x => can(x[2]));
-    if (allowedTabs.length <= 1) {
-      $('nav').classList.add('hidden');
-    } else {
-      $('nav').classList.remove('hidden');
-      $('nav').innerHTML = allowedTabs
-        .map(x => `<button class="${page === x[0] ? 'active' : ''}" onclick="go('${x[0]}')">${x[1]}</button>`)
-        .join('');
-    }
+    $('nav').classList.remove('hidden');
+    $('nav').innerHTML = allowedTop
+      .map(x => `<button class="${page === x[0] ? 'active' : ''}" onclick="go('${x[0]}')">${x[1]}</button>`)
+      .join('');
   }
+  renderAppDrawer();
 
   const titles = {
     new_order: 'Nuevo pedido',
@@ -3294,12 +3688,26 @@ function restoreDraftFromStorage() {
 
 function clearOrderDraft() {
   orderFlow.step = 1;
+  orderFlow.mobileView = 'brands';
+  orderFlow.measureKey = null;
+  orderFlow.altGroupKey = null;
+  orderFlow.walkerCat = null;
+  orderFlow.walkerSearch = '';
+  orderFlow.activeProductCode = null;
+  orderFlow.activeQty = 1;
+  orderFlow.activePres = null;
+  orderFlow.activeColor = '';
+  orderFlow.activeCustomColor = '';
+  orderFlow.clientMoreOpen = false;
+  orderFlow.searchClient = '';
+  orderFlow.searchProduct = '';
   orderFlow.clientId = '';
   orderFlow.cart = {};
   orderFlow.selectedColors = {};
   orderFlow.openColorPickerCode = null;
   orderFlow.notes = '';
-  orderFlow.saleChannel = '';
+  orderFlow.saleChannel = 'presencial';
+  orderFlow.paymentMode = 'pendiente';
   orderFlow.editingOrderId = null;
   try { localStorage.removeItem(draftKey()); } catch {}
 }
@@ -3379,67 +3787,746 @@ function closeModal() {
 }
 
 // ============================================================================
-// SECCIÓN 1: NUEVO PEDIDO COMPACTO (TODO EN 1 PANTALLA SIN BAJAR MUCHO)
+// SECCIÓN 1: NUEVO PEDIDO ÁGIL PASO A PASO (OPTIMIZADO PARA CELULAR FRENTE AL CLIENTE)
 // ============================================================================
+function getAgileNeaMeasures() {
+  const varCodes = (db.products || []).filter(p => String(p.codigo || '').startsWith('VAR-')).map(p => p.codigo);
+  return [
+    { key: 'bidon_5', title: 'Bidón 5 L', sub: 'Virgen · Reciclado · Color · PET', codes: ['ENV-0001','ENV-0002','ENV-0003','ENV-0020'] },
+    { key: 'bidon_5_placa', title: 'Bidón 5 L (con Placa)', sub: 'Virgen · Reciclado · Color', placa: true, codes: ['ENV-0021','ENV-0022','ENV-0023'] },
+    { key: 'bidon_10', title: 'Bidón 10 L', sub: 'Polietileno virgen · bolsón x18', codes: ['ENV-0004'] },
+    { key: 'bidon_20', title: 'Bidón 20 L', sub: 'Polietileno virgen · bolsón x8', codes: ['ENV-0005'] },
+    { key: 'bidon_2', title: 'Bidón 2 L', sub: 'Polietileno virgen · bolsón x50', codes: ['ENV-0006'] },
+    { key: 'bot_1l', title: 'Botella 1 L', sub: 'Virgen · Reciclado · Color · PET', codes: ['ENV-0007','ENV-0008','ENV-0009','ENV-0019'] },
+    { key: 'bot_lav_1l', title: 'Botella Lavandina 1 L', sub: 'Virgen · Reciclado · Color', codes: ['ENV-0010','ENV-0011','ENV-0012'] },
+    { key: 'bot_ba_1l', title: 'Botella Boca Ancha 1 L', sub: 'Virgen · Reciclado · Color', codes: ['ENV-0013','ENV-0014','ENV-0015'] },
+    { key: 'bot_pet_chicas', title: 'Botellas PET Chicas', sub: '100 ml · 250 ml · 500 ml', codes: ['ENV-0016','ENV-0017','ENV-0018'] },
+    { key: 'varios', title: 'Varios, Bolsas y Tapas', sub: '911 · Bolsas · Potes · Stretch · Tapas', codes: varCodes }
+  ];
+}
+
+function getAgileAltGroups() {
+  const known = new Set(['LIQ-0001','LIQ-0002','LIQ-0003','LIQ-0004','LIQ-0005','LIQ-0006','LIQ-0007','LIQ-0008','LIQ-0009','LIQ-0010','LIQ-0011','LIQ-0012','LIQ-0013','LIQ-0014','LIQ-0015','LIQ-0016','LIQ-0017','LIQ-0018','LIQ-0019','LIQ-0020','LIQ-0021','LIQ-0022','LIQ-0023','LIQ-0024','LIQ-0025','LIQ-0026','LIQ-0027']);
+  const extraLiq = (db.products || []).filter(p => brandOf(p) === 'altamira' && !known.has(p.codigo)).map(p => p.codigo);
+  return [
+    { key: 'ref_5', title: 'Refrigerante 5 L', sub: 'Verde · Rojo · Amarillo · Azul', codes: ['LIQ-0001','LIQ-0003','LIQ-0005','LIQ-0007'] },
+    { key: 'ref_5_placa', title: 'Refrigerante 5 L (con Placa)', sub: 'Verde · Rojo · Amarillo · Azul', placa: true, codes: ['LIQ-0024','LIQ-0025','LIQ-0026','LIQ-0027'] },
+    { key: 'ref_1', title: 'Refrigerante 1 L', sub: 'Pack x12 · Verde · Rojo · Amar. · Azul', codes: ['LIQ-0002','LIQ-0004','LIQ-0006','LIQ-0008'] },
+    { key: 'agua', title: 'Agua Destilada', sub: '1 L · 5 L · 10 L · 20 L · Granel', codes: ['LIQ-0011','LIQ-0012','LIQ-0013','LIQ-0014','LIQ-0023'] },
+    { key: 'limp', title: 'Desengrasantes y Limpiadores', sub: 'Citrolim · BB · Mekasil · Lavaparabrisas', codes: ['LIQ-0015','LIQ-0016','LIQ-0017','LIQ-0018','LIQ-0019','LIQ-0020','LIQ-0009','LIQ-0010', ...extraLiq] },
+    { key: 'granel', title: 'A Granel (sin envase)', sub: 'Agua · Refrigerante · Lavaparabrisas', codes: ['LIQ-0023','LIQ-0021','LIQ-0022'] }
+  ];
+}
+
+const AGILE_WALKER_CATS = [
+  { key: 'Walker - Perfumería', title: 'Perfumería', sub: 'Aromatizantes, aerosoles y gel' },
+  { key: 'Walker - Limpieza', title: 'Limpieza', sub: 'Siliconas, ceras, shampoo y renovadores' },
+  { key: 'Walker - Aditivos', title: 'Aditivos', sub: 'W-400, limpiacontactos, lubricantes' },
+  { key: 'Walker - Accesorios', title: 'Accesorios', sub: 'Paños, rejillas, estopas, esponjas' }
+];
+
+function agileMaterialLabel(p) {
+  const n = String(p?.nombre || '');
+  const low = n.toLocaleLowerCase('es-AR');
+  if (low.includes('reciclado color')) return 'Polietileno Reciclado Color' + (low.includes('con placa') ? ' (con Placa)' : '');
+  if (low.includes('reciclado')) return 'Polietileno Reciclado' + (low.includes('con placa') ? ' (con Placa)' : '');
+  if (low.includes('virgen')) return 'Polietileno Virgen' + (low.includes('con placa') ? ' (con Placa)' : '');
+  if (low.includes('pet cristal')) return n.replace(/^.+?-\s*/, '');
+  return n;
+}
+
+function agileOpenQty(code, pres = null) {
+  const p = (db.products || []).find(x => x.codigo === code);
+  if (!p) return;
+  orderFlow.activeProductCode = code;
+  orderFlow.activePres = pres || (brandOf(p) === 'walker' ? 'unidad' : unit(p));
+  orderFlow.activeQty = 1;
+  orderFlow.activeColor = (orderFlow.selectedColors || {})[code] || '';
+  orderFlow.activeCustomColor = '';
+  orderFlow.mobileView = 'qty';
+  newOrderPage();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function agileOpenNeaMeasure(key) {
+  const m = getAgileNeaMeasures().find(x => x.key === key);
+  if (!m) return;
+  orderFlow.measureKey = key;
+  const available = m.codes.filter(c => (db.products || []).some(p => p.codigo === c));
+  if (available.length === 1) {
+    agileOpenQty(available[0]);
+  } else {
+    orderFlow.mobileView = 'nea_materials';
+    newOrderPage();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+}
+
+function agileOpenAltGroup(key) {
+  orderFlow.altGroupKey = key;
+  orderFlow.mobileView = 'alt_options';
+  newOrderPage();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function agileOpenWalkerCat(catKey) {
+  orderFlow.walkerCat = catKey;
+  orderFlow.walkerSearch = '';
+  orderFlow.mobileView = 'walker_list';
+  newOrderPage();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function agileAddActiveToCart(stayMode = 'same_group') {
+  const p = (db.products || []).find(x => x.codigo === orderFlow.activeProductCode);
+  if (!p) return;
+  const qty = Math.max(1, Math.floor(Number(orderFlow.activeQty) || 1));
+  const isWalker = brandOf(p) === 'walker';
+  const pres = orderFlow.activePres || (isWalker ? 'unidad' : unit(p));
+  const needsColor = isRecicladoColorProduct(p);
+  const chosenColor = needsColor
+    ? (orderFlow.activeColor === '__otro__' ? (String(orderFlow.activeCustomColor || '').trim() || 'Otro color') : String(orderFlow.activeColor || '').trim())
+    : '';
+  const cartKey = p.codigo + (chosenColor ? '::' + chosenColor : '') + (isWalker && pres === 'caja' ? '::caja' : '');
+  const prev = orderFlow.cart[cartKey];
+  orderFlow.cart[cartKey] = {
+    code: p.codigo,
+    qty: (Number(prev?.qty) || 0) + qty,
+    presentation: pres,
+    color: chosenColor
+  };
+  if (chosenColor) {
+    orderFlow.selectedColors = orderFlow.selectedColors || {};
+    orderFlow.selectedColors[p.codigo] = chosenColor;
+  }
+  saveDraftToStorage();
+  toast(`✓ Agregado: ${qty}x ${p.nombre}${chosenColor ? ` (${chosenColor})` : ''}`);
+
+  if (stayMode === 'same_group') {
+    if (orderFlow.brand === 'nea') {
+      const m = getAgileNeaMeasures().find(x => x.key === orderFlow.measureKey);
+      const cnt = m ? m.codes.filter(c => (db.products || []).some(x => x.codigo === c)).length : 0;
+      orderFlow.mobileView = cnt > 1 ? 'nea_materials' : 'nea_measures';
+    } else if (orderFlow.brand === 'altamira') {
+      orderFlow.mobileView = 'alt_options';
+    } else if (orderFlow.brand === 'walker') {
+      orderFlow.mobileView = 'walker_list';
+    } else {
+      orderFlow.mobileView = 'brands';
+    }
+  } else {
+    orderFlow.mobileView = 'brands';
+  }
+  newOrderPage();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function agileAdjustCartKey(cartKey, delta) {
+  const entry = orderFlow.cart[cartKey];
+  if (!entry) return;
+  const next = (Number(entry.qty) || 0) + delta;
+  if (next <= 0) delete orderFlow.cart[cartKey];
+  else entry.qty = next;
+  saveDraftToStorage();
+  newOrderPage();
+}
+
+function renderAgileClientDropdownInner(matches) {
+  if (!matches.length) {
+    return `<div class="agile-client-dd"><div class="agile-client-opt muted">Sin resultados · tocá <b>"+ Nuevo"</b></div></div>`;
+  }
+  return `
+    <div class="agile-client-dd">
+      ${matches.slice(0, 40).map(c => {
+        const fin = getClientFinancialSummary(c.id);
+        return `
+          <div class="agile-client-opt" onclick="selectClientForNewOrder('${escapeHtml(c.id)}', false)">
+            <div style="min-width:0;flex:1">
+              <div style="font-weight:800;font-size:14.5px;color:#0f172a">${escapeHtml(c.name)}</div>
+              <div class="muted" style="font-size:12px">${escapeHtml(c.locality || 'S/L')} · ${escapeHtml(c.seller_name || '')}</div>
+            </div>
+            <div style="display:flex;gap:4px;align-items:center">
+              ${fin.pendingOrdersCount > 0 ? `<span class="pill pendiente" style="font-size:10px">Debe ${cash(fin.totalPendingPayment)}</span>` : ''}
+              <span class="pill ${c.price_tier === 'lista' ? 'pendiente' : 'entregado'}">${c.price_tier === 'lista' ? 'Lista' : 'Promo'}</span>
+            </div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function updateAgileClientDropdown() {
+  const wrap = $('agile-cli-dd-wrap');
+  if (!wrap) return;
+  const q = String(orderFlow.searchClient || '').trim().toLocaleLowerCase('es-AR');
+  const matches = visibleClients().filter(c => !q || (c.name + ' ' + (c.locality || '') + ' ' + (c.seller_name || '')).toLocaleLowerCase('es-AR').includes(q));
+  wrap.innerHTML = orderFlow.clientPickerOpen ? renderAgileClientDropdownInner(matches) : '';
+}
+
+function renderAgileClientBar(selectedClient) {
+  if (selectedClient) {
+    const lastOrder = getClientOrders(selectedClient.id)[0] || null;
+    const openTour = getActiveTour();
+    const hasCustom = selectedClient.custom_prices && Object.keys(selectedClient.custom_prices).length > 0;
+    return `
+      <div class="agile-client-selected">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <div style="min-width:0;flex:1">
+            <div style="font-size:15.5px;font-weight:900;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">👤 ${escapeHtml(selectedClient.name)}</div>
+            <div style="font-size:12px;color:#475569;margin-top:2px;display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+              <span>${escapeHtml(selectedClient.locality || 'Sin localidad')}</span>
+              <span class="pill ${selectedClient.price_tier === 'lista' ? 'pendiente' : 'entregado'}">${selectedClient.price_tier === 'lista' ? 'Lista' : 'Promo'}</span>
+              ${clientHasAltamira5LDiscount(selectedClient) ? `<span class="pill entregado">-10% Alt. 5L</span>` : ''}
+              ${hasCustom ? `<span class="pill entregado">Precio esp.</span>` : ''}
+            </div>
+          </div>
+          <div style="display:flex;gap:5px;flex-shrink:0">
+            <button type="button" class="btn" style="padding:7px 10px;font-size:12px" onclick="orderFlow.clientMoreOpen=!orderFlow.clientMoreOpen;newOrderPage()">${orderFlow.clientMoreOpen ? 'Menos ▴' : 'Más ▾'}</button>
+            <button type="button" class="btn" style="padding:7px 10px;font-size:12px" onclick="orderFlow.clientId='';orderFlow.clientPickerOpen=true;orderFlow.clientMoreOpen=false;newOrderPage()">Cambiar</button>
+          </div>
+        </div>
+        ${orderFlow.clientMoreOpen ? `
+          <div class="actions" style="margin-top:8px;padding-top:8px;border-top:1px solid #e2e8f0">
+            <button type="button" class="btn" onclick="openNewClientQuickModal('${escapeHtml(selectedClient.id)}')">✎ Editar cliente</button>
+            <button type="button" class="btn" onclick="openClientAccessNotesModal('${escapeHtml(selectedClient.id)}')">📍 Foto / Info entrega</button>
+            <a href="${buildGoogleMapsUrl(selectedClient, 'dir')}" target="_blank" rel="noopener" class="btn" style="text-decoration:none">🗺️ Maps</a>
+            ${lastOrder ? `<button type="button" class="btn" onclick="selectClientForNewOrder('${escapeHtml(selectedClient.id)}', true)">🔁 Repetir último pedido</button>` : ''}
+            <button type="button" class="btn" onclick="openVisitOutcomeModal('${escapeHtml(selectedClient.id)}')">📝 Visita sin compra</button>
+            <button type="button" class="btn ${openTour ? 'tour-active' : 'tour-start'}" onclick="toggleTourStatus()">${openTour ? '⏹ Finalizar recorrido' : '▶ Iniciar recorrido'}</button>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  const q = String(orderFlow.searchClient || '').trim().toLocaleLowerCase('es-AR');
+  const matches = visibleClients().filter(c => !q || (c.name + ' ' + (c.locality || '') + ' ' + (c.seller_name || '')).toLocaleLowerCase('es-AR').includes(q));
+  return `
+    <div class="card agile-client-bar" style="padding:9px;margin:0 0 10px">
+      <div class="agile-client-row">
+        <input id="agile-cli-search" class="agile-search" placeholder="🔍 Buscar cliente o localidad..." value="${escapeHtml(orderFlow.searchClient)}"
+          onfocus="orderFlow.clientPickerOpen=true;updateAgileClientDropdown()"
+          oninput="orderFlow.searchClient=this.value;orderFlow.clientPickerOpen=true;updateAgileClientDropdown()">
+        <button type="button" class="btn primary" style="white-space:nowrap;padding:11px 12px;font-size:13px" onclick="openNewClientQuickModal()">+ Nuevo</button>
+      </div>
+      <div id="agile-cli-dd-wrap">
+        ${orderFlow.clientPickerOpen ? renderAgileClientDropdownInner(matches) : ''}
+      </div>
+    </div>
+  `;
+}
+
+function renderAgileQuickSearchList(list, selectedClient) {
+  if (!list.length) return `<div class="card muted" style="text-align:center">No se encontraron productos</div>`;
+  return `
+    <div class="agile-opt-list">
+      ${list.map(p => {
+        const pr = getProductPrice(p, selectedClient, brandOf(p) === 'walker' ? 'unidad' : unit(p));
+        return `
+          <button type="button" class="agile-opt-card" onclick="orderFlow.brand='${brandOf(p)}';orderFlow.searchProduct='';agileOpenQty('${escapeHtml(p.codigo)}')">
+            <div style="min-width:0">
+              <div style="font-size:15px;font-weight:800;color:#0f172a">${escapeHtml(p.nombre)}</div>
+              <div class="muted">${escapeHtml(unit(p))} · ${escapeHtml(p.codigo)}</div>
+            </div>
+            <div style="font-size:15.5px;font-weight:900;color:#1e6b43;white-space:nowrap">${pr > 0 ? cash(pr) : 'A conf.'}</div>
+          </button>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function updateAgileQuickSearch() {
+  const q = String(orderFlow.searchProduct || '').trim().toLocaleLowerCase('es-AR');
+  const resEl = $('agile-quick-results');
+  const brEl = $('agile-brands-wrap');
+  if (!resEl || !brEl) return;
+  if (q.length >= 2) {
+    const selectedClient = (db.clients || []).find(c => c.id === orderFlow.clientId) || null;
+    const list = (db.products || [])
+      .filter(p => (p.nombre + ' ' + p.codigo + ' ' + (p.categoria || '')).toLocaleLowerCase('es-AR').includes(q))
+      .sort(compareProductsCanonical)
+      .slice(0, 18);
+    resEl.innerHTML = renderAgileQuickSearchList(list, selectedClient);
+    brEl.style.display = 'none';
+  } else {
+    resEl.innerHTML = '';
+    brEl.style.display = '';
+  }
+}
+
+function renderAgileWalkerListInner(list, selectedClient) {
+  if (!list.length) return `<div class="card muted" style="text-align:center">Sin resultados</div>`;
+  return list.map(p => {
+    const pU = getProductPrice(p, selectedClient, 'unidad');
+    const pC = getProductPrice(p, selectedClient, 'caja');
+    return `
+      <button type="button" class="agile-opt-card" onclick="agileOpenQty('${escapeHtml(p.codigo)}','unidad')">
+        <div style="min-width:0">
+          <div style="font-size:15px;font-weight:800;color:#0f172a">${escapeHtml(p.nombre)}</div>
+          <div class="muted">Unidad: <b>${cash(pU)}</b> · Caja x${walkerBoxUnits(p)}: <b>${cash(pC)}</b></div>
+        </div>
+        <span style="font-size:20px;color:#94a3b8;font-weight:900">›</span>
+      </button>
+    `;
+  }).join('');
+}
+
+function updateAgileWalkerList() {
+  const wrap = $('agile-walker-wrap');
+  if (!wrap) return;
+  const selectedClient = (db.clients || []).find(c => c.id === orderFlow.clientId) || null;
+  const wq = String(orderFlow.walkerSearch || '').trim().toLocaleLowerCase('es-AR');
+  const list = (db.products || [])
+    .filter(p => p.categoria === orderFlow.walkerCat && (!wq || (p.nombre + ' ' + p.codigo).toLocaleLowerCase('es-AR').includes(wq)))
+    .sort(compareProductsCanonical);
+  wrap.innerHTML = renderAgileWalkerListInner(list, selectedClient);
+}
+
 function newOrderPage() {
   if (currentGps.status === 'idle' && !testMode) {
     captureGpsPosition(false);
   }
   const clients = visibleClients();
-  let selectedClient = clients.find(c => c.id === orderFlow.clientId) || null;
-
+  const selectedClient = clients.find(c => c.id === orderFlow.clientId) || null;
   const cartItems = getCartItemsList(selectedClient);
-  const cartTotal = cartItems.reduce((s, x) => s + x.subtotal, 0);
+  const cartTotal = Math.round(cartItems.reduce((s, x) => s + x.subtotal, 0) * 100) / 100;
   const cartTotalTransf = Math.round(cartTotal * 1.10 * 100) / 100;
   const cartPackages = cartItems.reduce((s, x) => s + x.qty, 0);
+  const view = orderFlow.mobileView || 'brands';
+  const freqCodes = selectedClient ? getClientFrequentProductCodes(selectedClient.id) : [];
 
-  let html = `
-    ${orderFlow.lastSavedNotice ? `
-      <div class="card" style="padding:7px 11px;border-color:#7fb093;background:#dcebe1;margin:4px 0;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-        <div style="font-size:12.5px">
-          <b style="color:#1e5638">✓ ${escapeHtml(orderFlow.lastSavedNotice.title)}</b>
-          <span style="color:#1e293b;margin-left:6px">${escapeHtml(orderFlow.lastSavedNotice.detail)}</span>
-        </div>
-        <div class="actions">
-          ${orderFlow.lastSavedNotice.orderId ? `
-            <button class="btn primary" style="padding:3px 9px;font-size:11.5px" onclick="openOrderRemito('${escapeHtml(orderFlow.lastSavedNotice.orderId)}')">🧾 Remito</button>
-            <button class="btn" style="padding:3px 8px;font-size:11.5px" onclick="quickMarkOrderPaid('${escapeHtml(orderFlow.lastSavedNotice.orderId)}','efectivo')">Pagado Efectivo</button>
-            <button class="btn" style="padding:3px 8px;font-size:11.5px" onclick="quickMarkOrderPaid('${escapeHtml(orderFlow.lastSavedNotice.orderId)}','transferencia')">Pagado Transf.</button>
-            <button class="btn" style="padding:3px 8px;font-size:11.5px" onclick="openPaymentModal('${escapeHtml(orderFlow.lastSavedNotice.orderId)}')">Comprobante</button>
-            <button class="btn danger" style="padding:3px 8px;font-size:11.5px" onclick="deleteRecordConfirm('sales_order','${escapeHtml(orderFlow.lastSavedNotice.orderId)}','este pedido recién cargado',()=>{orderFlow.lastSavedNotice=null;newOrderPage()})">Borrar</button>
-          ` : ''}
-          <button class="btn" style="padding:3px 8px;font-size:11.5px" onclick="orderFlow.lastSavedNotice=null;newOrderPage()">✕</button>
+  let bodyHtml = '';
+
+  if (view === 'brands') {
+    const q = String(orderFlow.searchProduct || '').trim().toLocaleLowerCase('es-AR');
+    const quickList = q.length >= 2
+      ? (db.products || []).filter(p => (p.nombre + ' ' + p.codigo + ' ' + (p.categoria || '')).toLocaleLowerCase('es-AR').includes(q)).sort(compareProductsCanonical).slice(0, 18)
+      : [];
+    const cntNea = cartItems.filter(x => x.brand === 'nea').reduce((s, x) => s + x.qty, 0);
+    const cntAlt = cartItems.filter(x => x.brand === 'altamira').reduce((s, x) => s + x.qty, 0);
+    const cntWlk = cartItems.filter(x => x.brand === 'walker').reduce((s, x) => s + x.qty, 0);
+
+    bodyHtml = `
+      <div style="display:flex;gap:6px;margin-bottom:10px;align-items:center">
+        <input id="agile-quick-search" class="agile-search" style="flex:1" placeholder="🔎 O buscá directo un producto (ej. 5 L, rojo, silicona)..." value="${escapeHtml(orderFlow.searchProduct)}"
+          oninput="orderFlow.searchProduct=this.value;updateAgileQuickSearch()">
+        ${freqCodes.length ? `<button type="button" class="btn" style="padding:11px 10px;white-space:nowrap" onclick="orderFlow.mobileView='frequent';newOrderPage()">⭐ Habituales</button>` : ''}
+      </div>
+
+      <div id="agile-quick-results">
+        ${q.length >= 2 ? renderAgileQuickSearchList(quickList, selectedClient) : ''}
+      </div>
+
+      <div id="agile-brands-wrap" style="${q.length >= 2 ? 'display:none' : ''}">
+        <div style="font-size:12px;font-weight:800;color:#475569;margin:2px 2px 8px;letter-spacing:.3px">ELEGÍ UNA MARCA PARA SUMAR AL PEDIDO:</div>
+        <div class="agile-brand-grid">
+          <button type="button" class="agile-brand-card" onclick="orderFlow.brand='nea';orderFlow.mobileView='nea_measures';newOrderPage();window.scrollTo({top:0,behavior:'smooth'})">
+            <div class="agile-brand-logo"><img src="${brandLogos.nea}" alt="NEA"></div>
+            <div style="flex:1;min-width:0">
+              <div style="font-size:17px;font-weight:900;color:#0f172a">1. Plásticos del NEA ${cntNea ? `<span class="pill entregado">${cntNea}</span>` : ''}</div>
+              <div class="muted" style="margin-top:2px">Bidones 2L, 5L, 10L, 20L · Botellas 1L y PET · Placas · Varios</div>
+            </div>
+            <span style="font-size:22px;color:#94a3b8;font-weight:900">›</span>
+          </button>
+
+          <button type="button" class="agile-brand-card" onclick="orderFlow.brand='altamira';orderFlow.mobileView='alt_groups';newOrderPage();window.scrollTo({top:0,behavior:'smooth'})">
+            <div class="agile-brand-logo"><img src="${brandLogos.altamira}" alt="Altamira"></div>
+            <div style="flex:1;min-width:0">
+              <div style="font-size:17px;font-weight:900;color:#0f172a">2. Altamira ${cntAlt ? `<span class="pill entregado">${cntAlt}</span>` : ''}</div>
+              <div class="muted" style="margin-top:2px">Refrigerantes 5L y 1L · Aguas · Desengrasantes · Granel · Placas</div>
+            </div>
+            <span style="font-size:22px;color:#94a3b8;font-weight:900">›</span>
+          </button>
+
+          <button type="button" class="agile-brand-card" onclick="orderFlow.brand='walker';orderFlow.mobileView='walker_cats';newOrderPage();window.scrollTo({top:0,behavior:'smooth'})">
+            <div class="agile-brand-logo"><img src="${brandLogos.walker}" alt="Walker"></div>
+            <div style="flex:1;min-width:0">
+              <div style="font-size:17px;font-weight:900;color:#0f172a">3. Walker ${cntWlk ? `<span class="pill entregado">${cntWlk}</span>` : ''}</div>
+              <div class="muted" style="margin-top:2px">Perfumería · Limpieza · Aditivos · Accesorios (Unidad o Caja)</div>
+            </div>
+            <span style="font-size:22px;color:#94a3b8;font-weight:900">›</span>
+          </button>
         </div>
       </div>
-    ` : ''}
-
-    ${orderFlow.editingOrderId ? `
-      <div class="notice" style="padding:6px 10px;margin:4px 0;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-        <div><b>Editando pedido guardado:</b> cambiá cantidades y tocá Guardar abajo.</div>
-        <button class="btn danger" style="padding:3px 8px;font-size:11.5px" onclick="clearOrderDraft();newOrderPage()">Cancelar edición</button>
+    `;
+  } else if (view === 'frequent') {
+    const fProds = freqCodes.map(c => (db.products || []).find(p => p.codigo === c)).filter(Boolean);
+    bodyHtml = `
+      <div class="agile-step-nav">
+        <button type="button" class="agile-back-btn" onclick="orderFlow.mobileView='brands';newOrderPage()">← Marcas</button>
+        <div>
+          <div style="font-size:15.5px;font-weight:900">⭐ Productos habituales</div>
+          <div class="muted">Lo que más pide ${escapeHtml(selectedClient?.name || 'este cliente')}</div>
+        </div>
       </div>
-    ` : ''}
+      ${renderAgileQuickSearchList(fProds, selectedClient)}
+    `;
+  } else if (view === 'nea_measures') {
+    const measures = getAgileNeaMeasures();
+    bodyHtml = `
+      <div class="agile-step-nav">
+        <button type="button" class="agile-back-btn" onclick="orderFlow.mobileView='brands';newOrderPage()">← Marcas</button>
+        <div>
+          <div style="font-size:15.5px;font-weight:900">Plásticos del NEA</div>
+          <div class="muted">Elegí la medida o tipo de envase</div>
+        </div>
+      </div>
+      <div class="agile-tile-grid">
+        ${measures.map(m => `
+          <button type="button" class="agile-tile ${m.placa ? 'placa' : ''}" onclick="agileOpenNeaMeasure('${escapeHtml(m.key)}')">
+            <div>
+              ${m.placa ? '<span class="pill pendiente" style="margin-bottom:5px">CON PLACA</span>' : ''}
+              <div style="font-size:16px;font-weight:900;color:#0f172a;line-height:1.15">${escapeHtml(m.title)}</div>
+            </div>
+            <div class="muted" style="margin-top:6px;font-weight:600">${escapeHtml(m.sub)}</div>
+          </button>
+        `).join('')}
+      </div>
+    `;
+  } else if (view === 'nea_materials') {
+    const m = getAgileNeaMeasures().find(x => x.key === orderFlow.measureKey) || getAgileNeaMeasures()[0];
+    const prods = m.codes.map(c => (db.products || []).find(p => p.codigo === c)).filter(Boolean).sort(compareProductsCanonical);
+    bodyHtml = `
+      <div class="agile-step-nav">
+        <button type="button" class="agile-back-btn" onclick="orderFlow.mobileView='nea_measures';newOrderPage()">← Medidas</button>
+        <div>
+          <div style="font-size:15.5px;font-weight:900">${escapeHtml(m.title)}</div>
+          <div class="muted">Elegí el material disponible (${prods.length})</div>
+        </div>
+      </div>
+      <div class="agile-opt-list">
+        ${prods.map(p => {
+          const pr = getProductPrice(p, selectedClient, unit(p));
+          const isColor = isRecicladoColorProduct(p);
+          return `
+            <button type="button" class="agile-opt-card" onclick="agileOpenQty('${escapeHtml(p.codigo)}')">
+              <div style="min-width:0">
+                <div style="font-size:15.5px;font-weight:800;color:#0f172a">${escapeHtml(m.key === 'varios' || m.key === 'bot_pet_chicas' ? p.nombre : agileMaterialLabel(p))}</div>
+                <div class="muted" style="margin-top:2px">
+                  ${escapeHtml(unit(p))}${factor(p) > 1 ? ` x ${factor(p)} u.` : ''}
+                  ${isColor ? ' · <span class="pill entregado">🎨 Elegís color</span>' : ''}
+                </div>
+              </div>
+              <div style="font-size:16px;font-weight:900;color:#1e6b43;white-space:nowrap">${pr > 0 ? cash(pr) : 'A conf.'}</div>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    `;
+  } else if (view === 'alt_groups') {
+    const groups = getAgileAltGroups();
+    bodyHtml = `
+      <div class="agile-step-nav">
+        <button type="button" class="agile-back-btn" onclick="orderFlow.mobileView='brands';newOrderPage()">← Marcas</button>
+        <div>
+          <div style="font-size:15.5px;font-weight:900">Altamira</div>
+          <div class="muted">Elegí la línea o medida</div>
+        </div>
+      </div>
+      <div class="agile-tile-grid">
+        ${groups.map(g => `
+          <button type="button" class="agile-tile ${g.placa ? 'placa' : ''}" onclick="agileOpenAltGroup('${escapeHtml(g.key)}')">
+            <div>
+              ${g.placa ? '<span class="pill pendiente" style="margin-bottom:5px">CON PLACA</span>' : ''}
+              <div style="font-size:16px;font-weight:900;color:#0f172a;line-height:1.15">${escapeHtml(g.title)}</div>
+            </div>
+            <div class="muted" style="margin-top:6px;font-weight:600">${escapeHtml(g.sub)}</div>
+          </button>
+        `).join('')}
+      </div>
+    `;
+  } else if (view === 'alt_options') {
+    const g = getAgileAltGroups().find(x => x.key === orderFlow.altGroupKey) || getAgileAltGroups()[0];
+    const prods = g.codes.map(c => (db.products || []).find(p => p.codigo === c)).filter(Boolean);
+    bodyHtml = `
+      <div class="agile-step-nav">
+        <button type="button" class="agile-back-btn" onclick="orderFlow.mobileView='alt_groups';newOrderPage()">← Altamira</button>
+        <div>
+          <div style="font-size:15.5px;font-weight:900">${escapeHtml(g.title)}</div>
+          <div class="muted">Elegí el color o presentación</div>
+        </div>
+      </div>
+      <div class="agile-opt-list">
+        ${prods.map(p => {
+          const pr = getProductPrice(p, selectedClient, unit(p));
+          return `
+            <button type="button" class="agile-opt-card" onclick="agileOpenQty('${escapeHtml(p.codigo)}')">
+              <div style="min-width:0">
+                <div style="font-size:15.5px;font-weight:800;color:#0f172a">${escapeHtml(p.nombre)}</div>
+                <div class="muted">${escapeHtml(unit(p))}${factor(p) > 1 ? ` x ${factor(p)} u.` : ''}</div>
+              </div>
+              <div style="font-size:16px;font-weight:900;color:#1e6b43;white-space:nowrap">${pr > 0 ? cash(pr) : 'A conf.'}</div>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    `;
+  } else if (view === 'walker_cats') {
+    bodyHtml = `
+      <div class="agile-step-nav">
+        <button type="button" class="agile-back-btn" onclick="orderFlow.mobileView='brands';newOrderPage()">← Marcas</button>
+        <div>
+          <div style="font-size:15.5px;font-weight:900">Walker</div>
+          <div class="muted">Elegí la categoría</div>
+        </div>
+      </div>
+      <div class="agile-tile-grid">
+        ${AGILE_WALKER_CATS.map(c => {
+          const cnt = (db.products || []).filter(p => p.categoria === c.key).length;
+          return `
+            <button type="button" class="agile-tile" onclick="agileOpenWalkerCat('${escapeHtml(c.key)}')">
+              <div style="font-size:16.5px;font-weight:900;color:#0f172a">${escapeHtml(c.title)}</div>
+              <div class="muted" style="margin-top:6px;font-weight:600">${escapeHtml(c.sub)} · <b>${cnt}</b></div>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    `;
+  } else if (view === 'walker_list') {
+    const wq = String(orderFlow.walkerSearch || '').trim().toLocaleLowerCase('es-AR');
+    const list = (db.products || [])
+      .filter(p => p.categoria === orderFlow.walkerCat && (!wq || (p.nombre + ' ' + p.codigo).toLocaleLowerCase('es-AR').includes(wq)))
+      .sort(compareProductsCanonical);
+    bodyHtml = `
+      <div class="agile-step-nav">
+        <button type="button" class="agile-back-btn" onclick="orderFlow.mobileView='walker_cats';newOrderPage()">← Walker</button>
+        <div>
+          <div style="font-size:15.5px;font-weight:900">${escapeHtml(String(orderFlow.walkerCat || '').replace('Walker - ', ''))}</div>
+          <div class="muted">Tocá un producto para poner cantidad</div>
+        </div>
+      </div>
+      <input id="agile-walker-search" class="agile-search" style="margin-bottom:9px" placeholder="🔍 Filtrar productos..." value="${escapeHtml(orderFlow.walkerSearch)}"
+        oninput="orderFlow.walkerSearch=this.value;updateAgileWalkerList()">
+      <div id="agile-walker-wrap" class="agile-opt-list">
+        ${renderAgileWalkerListInner(list, selectedClient)}
+      </div>
+    `;
+  } else if (view === 'qty') {
+    const p = (db.products || []).find(x => x.codigo === orderFlow.activeProductCode);
+    if (!p) {
+      orderFlow.mobileView = 'brands';
+      return newOrderPage();
+    }
+    const isWalker = brandOf(p) === 'walker';
+    const pres = orderFlow.activePres || (isWalker ? 'unidad' : unit(p));
+    const pr = getProductPrice(p, selectedClient, pres);
+    const qtyVal = Math.max(1, Math.floor(Number(orderFlow.activeQty) || 1));
+    const sub = Math.round(pr * qtyVal * 100) / 100;
+    const needsColor = isRecicladoColorProduct(p);
+    const backTarget = orderFlow.brand === 'nea'
+      ? ((getAgileNeaMeasures().find(x => x.key === orderFlow.measureKey)?.codes.filter(c => (db.products || []).some(x => x.codigo === c)).length || 0) > 1 ? 'nea_materials' : 'nea_measures')
+      : (orderFlow.brand === 'altamira' ? 'alt_options' : (orderFlow.brand === 'walker' ? 'walker_list' : 'brands'));
 
-    ${renderUnifiedClientSelectorTop(selectedClient, clients)}
-    ${renderUnifiedProductsAndPaymentWorkspace(selectedClient, cartItems, cartTotal, cartTotalTransf, cartPackages)}
+    bodyHtml = `
+      <div class="agile-step-nav">
+        <button type="button" class="agile-back-btn" onclick="orderFlow.mobileView='${backTarget}';newOrderPage()">← Volver</button>
+        <div>
+          <div style="font-size:15.5px;font-weight:900">Elegí la cantidad</div>
+          <div class="muted">Se suma al pedido sin cerrarlo</div>
+        </div>
+      </div>
+
+      <div class="agile-qty-panel">
+        <div style="font-size:18px;font-weight:900;color:#0f172a;line-height:1.2">
+          ${isPlacaProduct(p) ? '<span class="pill pendiente" style="margin-right:4px">CON PLACA</span>' : ''}
+          ${escapeHtml(p.nombre)}
+        </div>
+        <div style="margin-top:4px;font-size:13px;color:#475569">
+          ${escapeHtml(pres)}${isWalker && pres === 'caja' ? ` x ${walkerBoxUnits(p)} u.` : (factor(p) > 1 ? ` x ${factor(p)} u.` : '')} ·
+          <b style="color:#1e6b43;font-size:15px">${pr > 0 ? cash(pr) : 'A confirmar'}</b> c/u
+          ${clientHasAltamira5LDiscount(selectedClient) && isAltamira5LDiscountProduct(p) ? ' <span class="pill entregado">-10%</span>' : ''}
+        </div>
+
+        ${isWalker ? `
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px">
+            <button type="button" class="agile-choice-btn ${pres === 'unidad' ? 'active' : ''}" onclick="orderFlow.activePres='unidad';newOrderPage()">Unidad (${cash(getProductPrice(p, selectedClient, 'unidad'))})</button>
+            <button type="button" class="agile-choice-btn ${pres === 'caja' ? 'active' : ''}" onclick="orderFlow.activePres='caja';newOrderPage()">Caja x${walkerBoxUnits(p)} (${cash(getProductPrice(p, selectedClient, 'caja'))})</button>
+          </div>
+        ` : ''}
+
+        ${needsColor ? `
+          <div style="margin-top:12px;padding:10px;background:#ecfdf5;border:1.5px solid #0f766e;border-radius:12px">
+            <div style="font-size:12.5px;font-weight:800;color:#115e59;margin-bottom:6px">🎨 Elegí color del reciclado:</div>
+            <div class="agile-choice-row">
+              ${['Verde','Amarillo','Azul','__otro__'].map(col => `
+                <button type="button" class="agile-choice-btn ${orderFlow.activeColor === col ? 'active' : ''}" onclick="orderFlow.activeColor='${col}';newOrderPage()">${col === '__otro__' ? 'Otro color' : col}</button>
+              `).join('')}
+            </div>
+            ${orderFlow.activeColor === '__otro__' ? `
+              <input class="agile-search" style="margin-top:8px;padding:8px 10px!important;font-size:14px!important" placeholder="Escribí el color..." value="${escapeHtml(orderFlow.activeCustomColor)}" oninput="orderFlow.activeCustomColor=this.value">
+            ` : ''}
+          </div>
+        ` : ''}
+
+        <div class="agile-qty-stepper">
+          <button type="button" class="agile-step-btn minus" onclick="orderFlow.activeQty=Math.max(1,(Number(orderFlow.activeQty)||1)-1);newOrderPage()">−</button>
+          <input type="number" min="1" step="1" class="agile-qty-input" value="${qtyVal}" onclick="this.select()"
+            oninput="orderFlow.activeQty=Math.max(1,parseInt(this.value,10)||1);if($('agile-qty-sub'))$('agile-qty-sub').textContent=cash(${pr}*orderFlow.activeQty)">
+          <button type="button" class="agile-step-btn plus" onclick="orderFlow.activeQty=(Number(orderFlow.activeQty)||1)+1;newOrderPage()">+</button>
+        </div>
+
+        <div class="agile-quick-row">
+          <button type="button" class="agile-quick-chip" onclick="orderFlow.activeQty=(Number(orderFlow.activeQty)||0)+1;newOrderPage()">+1</button>
+          <button type="button" class="agile-quick-chip" onclick="orderFlow.activeQty=(Number(orderFlow.activeQty)||0)+2;newOrderPage()">+2</button>
+          <button type="button" class="agile-quick-chip" onclick="orderFlow.activeQty=(Number(orderFlow.activeQty)||0)+5;newOrderPage()">+5</button>
+          <button type="button" class="agile-quick-chip" onclick="orderFlow.activeQty=(Number(orderFlow.activeQty)||0)+10;newOrderPage()">+10</button>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:#f8fafc;border-radius:10px;margin-bottom:12px">
+          <span style="font-size:13px;color:#475569;font-weight:700">Subtotal de este ítem:</span>
+          <span id="agile-qty-sub" style="font-size:20px;font-weight:900;color:#1e6b43">${cash(sub)}</span>
+        </div>
+
+        <button type="button" class="agile-add-btn" onclick="agileAddActiveToCart('same_group')">
+          + Agregar al pedido y seguir cargando
+        </button>
+        <button type="button" class="btn" style="width:100%;margin-top:8px;padding:11px;font-size:13.5px" onclick="agileAddActiveToCart('brands')">
+          + Agregar y volver a las 3 marcas
+        </button>
+      </div>
+    `;
+  } else if (view === 'close_order') {
+    const curPay = orderFlow.paymentMode || 'pendiente';
+    const curChan = orderFlow.saleChannel === 'telefonica' ? 'telefonica' : 'presencial';
+    orderFlow.saleChannel = curChan;
+    const finalDisplayTotal = curPay === 'transferencia' ? cartTotalTransf : cartTotal;
+
+    bodyHtml = `
+      <div class="agile-step-nav">
+        <button type="button" class="agile-back-btn" onclick="orderFlow.mobileView='brands';newOrderPage()">← + Seguir agregando</button>
+        <div>
+          <div style="font-size:15.5px;font-weight:900">Resumen y Cierre de Pedido</div>
+          <div class="muted">Revisá los artículos antes de cerrar</div>
+        </div>
+      </div>
+
+      <div class="card" style="background:#fff">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <b style="font-size:14px">Artículos cargados (${cartItems.length} · ${cartPackages} bultos)</b>
+          ${cartItems.length ? `<button type="button" class="btn danger" style="padding:4px 9px;font-size:11.5px" onclick="if(confirm('¿Vaciar todos los artículos del pedido?')){orderFlow.cart={};saveDraftToStorage();orderFlow.mobileView='brands';newOrderPage()}">Vaciar</button>` : ''}
+        </div>
+        ${cartItems.length ? cartItems.map(it => {
+          const safeKey = JSON.stringify(it.cartKey).replace(/"/g, '&quot;');
+          return `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid #eef2f6">
+              <div style="min-width:0;flex:1">
+                <div style="font-weight:800;font-size:14px;color:#0f172a">${escapeHtml(it.name)}</div>
+                <div class="muted">${escapeHtml(it.presentation)} · ${cash(it.unit_price)} c/u · <b style="color:#1e6b43">${cash(it.subtotal)}</b></div>
+              </div>
+              <div style="display:flex;align-items:center;gap:5px">
+                <button type="button" class="btn" style="padding:6px 11px;font-size:15px" onclick="agileAdjustCartKey(${safeKey}, -1)">−</button>
+                <b style="min-width:24px;text-align:center;font-size:15px">${it.qty}</b>
+                <button type="button" class="btn" style="padding:6px 11px;font-size:15px" onclick="agileAdjustCartKey(${safeKey}, 1)">+</button>
+              </div>
+            </div>
+          `;
+        }).join('') : `<div class="muted" style="padding:14px;text-align:center">No hay artículos cargados. Tocá <b>"+ Seguir agregando"</b>.</div>`}
+
+        <div style="margin-top:12px;padding:10px 12px;background:#f8fafc;border-radius:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <div>
+            <div class="muted">Efectivo / Transf. sin recargo</div>
+            <div style="font-size:21px;font-weight:900;color:#1e6b43">${cash(cartTotal)}</div>
+          </div>
+          <div style="text-align:right">
+            <div class="muted">Transferencia +10%</div>
+            <div style="font-size:16px;font-weight:800;color:#334155">${cash(cartTotalTransf)}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="background:#fff">
+        <div style="font-weight:800;font-size:13px;margin-bottom:6px">Tipo de venta:</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
+          <button type="button" class="agile-choice-btn ${curChan === 'presencial' ? 'active' : ''}" onclick="orderFlow.saleChannel='presencial';saveDraftToStorage();newOrderPage()">🤝 Presencial (10%)</button>
+          <button type="button" class="agile-choice-btn ${curChan === 'telefonica' ? 'active' : ''}" onclick="orderFlow.saleChannel='telefonica';saveDraftToStorage();newOrderPage()">📞 Telefónica (7%)</button>
+        </div>
+
+        <div style="font-weight:800;font-size:13px;margin-bottom:6px">Estado de pago al cerrar:</div>
+        <div class="agile-choice-row" style="margin-bottom:12px">
+          ${[
+            ['pendiente', '⏳ Pendiente'],
+            ['efectivo', '💵 Efectivo'],
+            ['transferencia_sin_recargo', '🏦 Transf. sin recargo'],
+            ['transferencia', '🏦 Transf. +10%'],
+            ['cuenta_corriente', '📒 Cuenta Corriente']
+          ].map(([k, lbl]) => `
+            <button type="button" class="agile-choice-btn ${curPay === k ? 'active' : ''}" onclick="orderFlow.paymentMode='${k}';newOrderPage()">${lbl}</button>
+          `).join('')}
+        </div>
+
+        <input class="agile-search" placeholder="Observación opcional (horario, entrega...)" value="${escapeHtml(orderFlow.notes)}" oninput="orderFlow.notes=this.value;saveDraftToStorage()" style="margin-bottom:12px">
+
+        <button type="button" class="agile-add-btn" ${!cartItems.length ? 'disabled style="opacity:.45"' : ''} onclick="submitFinalSalesOrder('pendiente', orderFlow.paymentMode || 'pendiente')">
+          ✓ Confirmar y Cerrar Pedido (${cash(finalDisplayTotal)})
+        </button>
+      </div>
+    `;
+  }
+
+  const bottomBarHtml = view !== 'close_order' ? `
+    <div class="agile-bottom-bar">
+      <div style="cursor:pointer;flex:1;min-width:0" onclick="if(${cartItems.length}){orderFlow.mobileView='close_order';newOrderPage();window.scrollTo({top:0,behavior:'smooth'})}else{toast('Agregá al menos un producto primero')}">
+        <div style="font-size:11.5px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
+          ${cartItems.length ? `Pedido abierto · ${cartItems.length} art. (${cartPackages} bultos) · Tocá para ver` : 'Pedido abierto · sin artículos todavía'}
+        </div>
+        <div style="font-size:17px;font-weight:900;color:#fff">${cash(cartTotal)}</div>
+      </div>
+      <button type="button" class="agile-close-btn" ${!cartItems.length ? 'disabled' : ''} onclick="orderFlow.mobileView='close_order';newOrderPage();window.scrollTo({top:0,behavior:'smooth'})">
+        Cerrar pedido ›
+      </button>
+    </div>
+  ` : '';
+
+  $('content').innerHTML = `
+    <div class="agile-wrap">
+      ${orderFlow.lastSavedNotice ? `
+        <div class="card" style="padding:9px 11px;border-color:#7fb093;background:#dcebe1;margin:0 0 10px">
+          <div style="font-size:13px;margin-bottom:6px">
+            <b style="color:#1e5638">✓ ${escapeHtml(orderFlow.lastSavedNotice.title)}</b>
+            <div style="color:#1e293b;font-size:12px;margin-top:2px">${escapeHtml(orderFlow.lastSavedNotice.detail)}</div>
+          </div>
+          <div class="actions">
+            ${orderFlow.lastSavedNotice.orderId ? `
+              <button class="btn primary" style="padding:5px 10px;font-size:12px" onclick="openOrderRemito('${escapeHtml(orderFlow.lastSavedNotice.orderId)}')">🧾 Remito</button>
+              <button class="btn" style="padding:5px 9px;font-size:12px" onclick="openPaymentModal('${escapeHtml(orderFlow.lastSavedNotice.orderId)}')">Cobrar / Comprobante</button>
+              <button class="btn danger" style="padding:5px 9px;font-size:12px" onclick="deleteRecordConfirm('sales_order','${escapeHtml(orderFlow.lastSavedNotice.orderId)}','este pedido recién cargado',()=>{orderFlow.lastSavedNotice=null;newOrderPage()})">Borrar</button>
+            ` : ''}
+            <button class="btn" style="padding:5px 9px;font-size:12px" onclick="orderFlow.lastSavedNotice=null;newOrderPage()">✕</button>
+          </div>
+        </div>
+      ` : ''}
+
+      ${orderFlow.editingOrderId ? `
+        <div class="notice" style="padding:7px 10px;margin:0 0 8px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <div><b>Editando pedido guardado:</b> ajustá o agregá artículos y tocá Cerrar pedido.</div>
+          <button class="btn danger" style="padding:4px 9px;font-size:11.5px" onclick="clearOrderDraft();newOrderPage()">Cancelar edición</button>
+        </div>
+      ` : ''}
+
+      ${renderAgileClientBar(selectedClient)}
+      ${bodyHtml}
+    </div>
+    ${bottomBarHtml}
   `;
-
-  $('content').innerHTML = html;
 }
 
 function getCartItemsList(clientObj) {
   const list = [];
-  for (const [code, entry] of Object.entries(orderFlow.cart || {})) {
+  for (const [cartKey, entry] of Object.entries(orderFlow.cart || {})) {
     const qty = Number(entry?.qty) || 0;
     if (qty < 1) continue;
-    const p = db.products.find(x => x.codigo === code);
+    const code = entry.code || String(cartKey).split('::')[0];
+    const p = (db.products || []).find(x => x.codigo === code);
     if (!p) continue;
     const mode = entry.presentation || unit(p);
-    const mult = mode === 'unidad' ? 1 : factor(p);
+    const mult = brandOf(p) === 'walker' && mode === 'caja' ? walkerBoxUnits(p) : (mode === 'unidad' ? 1 : factor(p));
     const unitPrice = getProductPrice(p, clientObj, mode);
     const subtotal = Math.round(unitPrice * qty * 100) / 100;
     const chosenColor = String(entry.color || (orderFlow.selectedColors || {})[code] || '').trim();
     list.push({
+      cartKey,
       code: p.codigo,
       name: p.nombre + (chosenColor ? ` · Color: ${chosenColor}` : ''),
       color: chosenColor,
@@ -3621,7 +4708,9 @@ function selectClientForNewOrder(clientId, repeatLast = false) {
   const c = (db.clients || []).find(x => x.id === clientId);
   if (!c) return toast('Cliente no disponible');
   orderFlow.clientId = clientId;
+  orderFlow.searchClient = '';
   orderFlow.clientPickerOpen = false;
+  orderFlow.clientMoreOpen = false;
   orderFlow.step = 2;
 
   if (repeatLast) {
@@ -3633,14 +4722,18 @@ function selectClientForNewOrder(clientId, repeatLast = false) {
     }
     orderFlow.cart = {};
     for (const l of lastOrder.lines) {
-      orderFlow.cart[l.code] = {
+      const col = String(l.color || '').trim();
+      const key = l.code + (col ? '::' + col : '') + (l.presentation === 'caja' ? '::caja' : '');
+      orderFlow.cart[key] = {
         code: l.code,
         qty: Number(l.qty) || 1,
-        presentation: l.presentation
+        presentation: l.presentation,
+        color: col
       };
     }
+    orderFlow.mobileView = 'close_order';
     saveDraftToStorage();
-    toast('Último pedido cargado. Ajustá cantidades o tocá Guardar.');
+    toast('Último pedido cargado. Revisalo o agregá más artículos.');
     newOrderPage();
     return;
   }
@@ -4188,7 +5281,7 @@ function submitFinalSalesOrder(targetStatus = 'pendiente', paymentChoice = 'pend
     return;
   }
 
-  const isPaid = paymentChoice === 'efectivo' || paymentChoice === 'transferencia';
+  const isDirectPaid = paymentChoice === 'efectivo' || paymentChoice === 'transferencia';
   const payMethod = paymentChoice === 'transferencia' ? 'transferencia' : (paymentChoice === 'efectivo' ? 'efectivo' : null);
 
   const payload = {
@@ -4196,7 +5289,7 @@ function submitFinalSalesOrder(targetStatus = 'pendiente', paymentChoice = 'pend
     client_id: selectedClient.id,
     status: targetStatus,
     sale_channel: orderFlow.saleChannel,
-    payment_status: isPaid ? 'pagado' : 'pendiente',
+    payment_status: isDirectPaid ? 'pagado' : 'pendiente',
     payment_method: payMethod,
     notes: orderFlow.notes || '',
     lines: items.map(x => ({
@@ -4208,25 +5301,59 @@ function submitFinalSalesOrder(targetStatus = 'pendiente', paymentChoice = 'pend
   };
 
   command('sales_order', payload, (res) => {
-    const savedTotal = items.reduce((s, x) => s + x.subtotal, 0);
+    const savedTotal = Math.round(items.reduce((s, x) => s + x.subtotal, 0) * 100) / 100;
     const savedTransf = Math.round(savedTotal * 1.10 * 100) / 100;
     const clientName = selectedClient.name;
     const locality = selectedClient.locality || 'Sin localidad';
     const createdOrderId = res?.id || payload.id;
-    const payLabel = !isPaid
-      ? 'Pendiente de pago (En cuenta)'
-      : (payMethod === 'transferencia' ? `Pagado por Transferencia (${cash(savedTransf)} con +10%)` : `Pagado en Efectivo (${cash(savedTotal)})`);
 
-    clearOrderDraft();
-    // Mantener el aviso de confirmación directo en la pantalla sin abrir modales extra
-    orderFlow.lastSavedNotice = {
-      orderId: createdOrderId,
-      title: `Pedido guardado para ${clientName} (${locality})`,
-      detail: `${items.length} producto(s) · Efectivo: ${cash(savedTotal)} · Estado: ${payLabel}`
+    const finalizeUi = (payLabel) => {
+      clearOrderDraft();
+      orderFlow.lastSavedNotice = {
+        orderId: createdOrderId,
+        title: `Pedido cerrado para ${clientName} (${locality})`,
+        detail: `${items.length} producto(s) · Efectivo: ${cash(savedTotal)} · Estado: ${payLabel}`
+      };
+      toast(`Pedido cerrado · ${payLabel}`);
+      newOrderPage();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     };
-    toast(`Pedido guardado · ${payLabel}`);
-    newOrderPage();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    if (createdOrderId && paymentChoice === 'transferencia_sin_recargo') {
+      command('order_payment', {
+        id: createdOrderId,
+        payment_status: 'pagado',
+        payment_method: 'transferencia_sin_recargo',
+        paid_cash_amount: 0,
+        paid_transfer_amount: savedTotal,
+        paid_cheque_amount: 0,
+        paid_echeq_amount: 0,
+        note: 'Cobrado al cerrar pedido (Transferencia sin recargo)'
+      }, () => finalizeUi(`Pagado por Transferencia sin recargo (${cash(savedTotal)})`), true);
+      return;
+    }
+
+    if (createdOrderId && paymentChoice === 'cuenta_corriente') {
+      command('order_payment', {
+        id: createdOrderId,
+        payment_status: 'cuenta_corriente',
+        payment_method: 'cuenta_corriente',
+        paid_cash_amount: 0,
+        paid_transfer_amount: 0,
+        paid_cheque_amount: 0,
+        paid_echeq_amount: 0,
+        cc_initial_payment: 0,
+        cc_initial_method: 'efectivo',
+        paid_cc_amount: savedTotal,
+        note: 'Cargado en Cuenta Corriente al cerrar pedido'
+      }, () => finalizeUi(`Cuenta Corriente (${cash(savedTotal)})`), true);
+      return;
+    }
+
+    const payLabel = !isDirectPaid
+      ? 'Pendiente de pago'
+      : (payMethod === 'transferencia' ? `Pagado por Transferencia +10% (${cash(savedTransf)})` : `Pagado en Efectivo (${cash(savedTotal)})`);
+    finalizeUi(payLabel);
   }, true);
 }
 
@@ -4353,13 +5480,17 @@ function editExistingOrder(orderId) {
   orderFlow.saleChannel = getOrderSaleChannel(ord);
   orderFlow.cart = {};
   for (const l of ord.lines || []) {
-    orderFlow.cart[l.code] = {
+    const col = String(l.color || '').trim();
+    const key = l.code + (col ? '::' + col : '') + (l.presentation === 'caja' ? '::caja' : '');
+    orderFlow.cart[key] = {
       code: l.code,
       qty: Number(l.qty) || 1,
-      presentation: l.presentation
+      presentation: l.presentation,
+      color: col
     };
   }
   orderFlow.step = 2;
+  orderFlow.mobileView = 'close_order';
   go('new_order');
   window.scrollTo(0, 0);
   toast('Pedido cargado para edición');
