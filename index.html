@@ -1258,7 +1258,8 @@ let orderFlow = {
   editingOrderId: null,
   notes: '',
   saleChannel: 'presencial', // 'presencial' | 'telefonica'
-  paymentMode: 'pendiente', // 'pendiente' | 'efectivo' | 'transferencia_sin_recargo' | 'transferencia' | 'cuenta_corriente'
+  paymentMode: 'pendiente', // 'pendiente' | 'efectivo' | 'transferencia_sin_recargo' | 'transferencia' | 'cuenta_corriente' | 'otro'
+  paymentOtroNote: '',
   receiptData: null,
   receiptName: null,
   clientPickerOpen: false,
@@ -1373,9 +1374,52 @@ const MISIONES_LOCALITIES_COORDS = {
 function normalizeLocKey(str) {
   return String(str || '')
     .trim()
+    .replace(/\s+/g, ' ')
     .toLocaleLowerCase('es-AR')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
+}
+
+function sameLocality(a, b) {
+  return normalizeLocKey(a || 'Sin localidad') === normalizeLocKey(b || 'Sin localidad');
+}
+
+function formatLocalityDisplay(raw) {
+  const clean = String(raw || '').trim().replace(/\s+/g, ' ');
+  if (!clean) return 'Sin localidad';
+  const k = normalizeLocKey(clean);
+  if (MISIONES_LOCALITIES_COORDS[k]?.label) return MISIONES_LOCALITIES_COORDS[k].label;
+  // Si está todo en minúsculas o todo en mayúsculas, aplicar Capitalización prolija
+  if (clean === clean.toLowerCase() || clean === clean.toUpperCase()) {
+    const smallWords = new Set(['de', 'del', 'la', 'las', 'los', 'el', 'y']);
+    return clean.toLowerCase().split(' ').map((w, i) => {
+      if (!w) return '';
+      if (i > 0 && smallWords.has(w)) return w;
+      return w.charAt(0).toUpperCase() + w.slice(1);
+    }).join(' ');
+  }
+  return clean;
+}
+
+function dedupeLocalities(rawList) {
+  const byKey = new Map();
+  for (const raw of rawList || []) {
+    const clean = String(raw || '').trim().replace(/\s+/g, ' ');
+    if (!clean) continue;
+    const key = normalizeLocKey(clean);
+    if (!key) continue;
+    const nice = formatLocalityDisplay(clean);
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, nice);
+    } else {
+      // Preferir versión con acento o mejor capitalización
+      const hasAccNew = /[áéíóúüñÁÉÍÓÚÜÑ]/.test(nice);
+      const hasAccOld = /[áéíóúüñÁÉÍÓÚÜÑ]/.test(prev);
+      if (hasAccNew && !hasAccOld) byKey.set(key, nice);
+    }
+  }
+  return Array.from(byKey.values()).sort((a, b) => a.localeCompare(b, 'es'));
 }
 
 function resolveClientCoords(client) {
@@ -1602,6 +1646,21 @@ function getTransferNoSurchargeStatus(order) {
   };
 }
 
+function getOrderOtroPaymentNote(order) {
+  if (!order) return '';
+  const hist = Array.isArray(order.payment_history) ? order.payment_history : [];
+  for (let i = hist.length - 1; i >= 0; i--) {
+    const h = hist[i];
+    if (String(h?.method || '').toLowerCase().includes('otro') && h?.note) {
+      return String(h.note).replace(/^OTRO:\s*/i, '').trim();
+    }
+  }
+  for (let i = hist.length - 1; i >= 0; i--) {
+    if (hist[i]?.note) return String(hist[i].note).replace(/^OTRO:\s*/i, '').trim();
+  }
+  return '';
+}
+
 function renderPaymentBadge(order) {
   if (!order) return '';
   if (order.payment_status === 'cuenta_corriente') {
@@ -1618,6 +1677,10 @@ function renderPaymentBadge(order) {
     return `<span class="pill pendiente">Pendiente</span>`;
   }
   const m = String(order.payment_method || '').toLowerCase();
+  if (m.includes('otro')) {
+    const detail = getOrderOtroPaymentNote(order);
+    return `<span class="pill pagado" style="background:#fef3c7;border-color:#d97706;color:#78350f">Pagado · OTRO</span>${detail ? `<div style="font-size:11px;color:#78350f;margin-top:2px;font-weight:600">📝 ${escapeHtml(detail)}</div>` : ''}`;
+  }
   if (m.includes('mitad')) {
     const ef = Number(order.paid_cash_amount) || 0;
     const tr = Number(order.paid_transfer_amount) || 0;
@@ -1637,12 +1700,13 @@ function renderPaymentBadge(order) {
   return `<span class="pill pagado">Pagado · ${methodLbl}</span>`;
 }
 
-// Desglose de importes cobrados por cada método de pago (Efectivo, Transferencia, Cheque, Echeq) y Cuenta Corriente
+// Desglose de importes cobrados por cada método de pago (Efectivo, Transferencia, Cheque, Echeq, Otro) y Cuenta Corriente
 function computePaidBreakdownByMethod(ordersList) {
   let efectivo = 0;
   let transferencia = 0;
   let cheque = 0;
   let echeq = 0;
+  let otro = 0;
   let cuentaCorriente = 0;
   let totalPaid = 0;
   let paidCount = 0;
@@ -1655,7 +1719,8 @@ function computePaidBreakdownByMethod(ordersList) {
       cuentaCorriente += rem;
       if (initPay > 0) {
         const im = String(o.cc_initial_method || 'efectivo').toLowerCase();
-        if (im.includes('echeq') || im.includes('icheq')) echeq += initPay;
+        if (im.includes('otro')) otro += initPay;
+        else if (im.includes('echeq') || im.includes('icheq')) echeq += initPay;
         else if (im.includes('cheq')) cheque += initPay;
         else if (im.includes('transf')) transferencia += initPay;
         else efectivo += initPay;
@@ -1666,7 +1731,10 @@ function computePaidBreakdownByMethod(ordersList) {
     if (o.payment_status !== 'pagado') continue;
     paidCount++;
     const m = String(o.payment_method || '').toLowerCase();
-    if (m.includes('mitad')) {
+    if (m.includes('otro')) {
+      otro += baseAmt;
+      totalPaid += baseAmt;
+    } else if (m.includes('mitad')) {
       const ef = Number(o.paid_cash_amount) || Math.round((baseAmt / 2) * 100) / 100;
       const tr = Number(o.paid_transfer_amount) || Math.round(Math.max(0, baseAmt - ef) * 1.10 * 100) / 100;
       efectivo += ef;
@@ -1696,6 +1764,7 @@ function computePaidBreakdownByMethod(ordersList) {
     transferencia: Math.round(transferencia * 100) / 100,
     cheque: Math.round(cheque * 100) / 100,
     echeq: Math.round(echeq * 100) / 100,
+    otro: Math.round(otro * 100) / 100,
     cuentaCorriente: Math.round(cuentaCorriente * 100) / 100,
     totalPaid: Math.round(totalPaid * 100) / 100,
     paidCount
@@ -3739,6 +3808,7 @@ function clearOrderDraft() {
   orderFlow.notes = '';
   orderFlow.saleChannel = 'presencial';
   orderFlow.paymentMode = 'pendiente';
+  orderFlow.paymentOtroNote = '';
   orderFlow.editingOrderId = null;
   try { localStorage.removeItem(draftKey()); } catch {}
 }
@@ -4475,17 +4545,25 @@ function newOrderPage() {
         </div>
 
         <div style="font-weight:800;font-size:13px;margin-bottom:6px">Estado de pago al cerrar:</div>
-        <div class="agile-choice-row" style="margin-bottom:12px">
+        <div class="agile-choice-row" style="margin-bottom:10px">
           ${[
             ['pendiente', '⏳ Pendiente'],
             ['efectivo', '💵 Efectivo'],
             ['transferencia_sin_recargo', '🏦 Transf. sin recargo'],
             ['transferencia', '🏦 Transf. +10%'],
-            ['cuenta_corriente', '📒 Cuenta Corriente']
+            ['cuenta_corriente', '📒 Cuenta Corriente'],
+            ['otro', '📝 OTRO']
           ].map(([k, lbl]) => `
             <button type="button" class="agile-choice-btn ${curPay === k ? 'active' : ''}" onclick="orderFlow.paymentMode='${k}';newOrderPage()">${lbl}</button>
           `).join('')}
         </div>
+
+        ${curPay === 'otro' ? `
+          <div style="margin:0 0 12px;padding:10px;background:#fffbeb;border:1.5px solid #d97706;border-radius:11px">
+            <div style="font-size:12.5px;font-weight:800;color:#92400e;margin-bottom:5px">📝 Aclaración de pago (OTRO) *</div>
+            <textarea id="agile-pay-otro-note" rows="3" placeholder="Explicá qué cobró, cómo cobró, por qué se cobró así..." oninput="orderFlow.paymentOtroNote=this.value" style="width:100%;padding:8px 10px;border:1.5px solid #d97706;border-radius:8px;font-size:13.5px;background:#fff">${escapeHtml(orderFlow.paymentOtroNote || '')}</textarea>
+          </div>
+        ` : ''}
 
         <input class="agile-search" placeholder="Observación opcional (horario, entrega...)" value="${escapeHtml(orderFlow.notes)}" oninput="orderFlow.notes=this.value;saveDraftToStorage()" style="margin-bottom:12px">
 
@@ -5312,6 +5390,13 @@ function submitFinalSalesOrder(targetStatus = 'pendiente', paymentChoice = 'pend
     return;
   }
 
+  const otroDetail = paymentChoice === 'otro'
+    ? String($('agile-pay-otro-note')?.value ?? orderFlow.paymentOtroNote ?? '').trim()
+    : '';
+  if (paymentChoice === 'otro' && !otroDetail) {
+    return toast('Escribí el detalle de qué cobró y cómo cobró en la casilla OTRO');
+  }
+
   const isDirectPaid = paymentChoice === 'efectivo' || paymentChoice === 'transferencia';
   const payMethod = paymentChoice === 'transferencia' ? 'transferencia' : (paymentChoice === 'efectivo' ? 'efectivo' : null);
 
@@ -5361,6 +5446,20 @@ function submitFinalSalesOrder(targetStatus = 'pendiente', paymentChoice = 'pend
         paid_echeq_amount: 0,
         note: 'Cobrado al cerrar pedido (Transferencia sin recargo)'
       }, () => finalizeUi(`Pagado por Transferencia sin recargo (${cash(savedTotal)})`), true);
+      return;
+    }
+
+    if (createdOrderId && paymentChoice === 'otro') {
+      command('order_payment', {
+        id: createdOrderId,
+        payment_status: 'pagado',
+        payment_method: 'otro',
+        paid_cash_amount: 0,
+        paid_transfer_amount: 0,
+        paid_cheque_amount: 0,
+        paid_echeq_amount: 0,
+        note: 'OTRO: ' + otroDetail
+      }, () => finalizeUi(`Pagado · OTRO (${otroDetail})`), true);
       return;
     }
 
@@ -5450,6 +5549,7 @@ function quickMarkOrderPaid(orderId, method = 'efectivo', extra = {}) {
     transferencia_sin_recargo: 'Transferencia sin recargo',
     cheque: 'Cheque',
     echeq: 'Echeq',
+    otro: extra.note ? `OTRO (${extra.note})` : 'OTRO',
     mitad: `Mitad y mitad (Ef: ${cash(cashAmt)} + Transf: ${cash(transfAmt)})`
   };
   const payload = {
@@ -5460,12 +5560,14 @@ function quickMarkOrderPaid(orderId, method = 'efectivo', extra = {}) {
     paid_transfer_amount: transfAmt,
     paid_cheque_amount: chequeAmt,
     paid_echeq_amount: echeqAmt,
-    note: isPaid ? `Cobrado (${methodLabels[method] || method})` : 'Marcado como pendiente'
+    note: extra.note ? (method === 'otro' ? 'OTRO: ' + extra.note : extra.note) : (isPaid ? `Cobrado (${methodLabels[method] || method})` : 'Marcado como pendiente')
   };
   command('order_payment', payload, () => {
     repartoOpenPayOrderId = null;
     repartoOpenTransfOrderId = null;
+    repartoOpenOtroOrderId = null;
     if (typeof commOpenTransfOrderId !== 'undefined') commOpenTransfOrderId = null;
+    if (typeof commOpenOtroOrderId !== 'undefined') commOpenOtroOrderId = null;
     toast(isPaid ? `Pedido #${o.order_number || ''} marcado como Pagado · ${methodLabels[method] || method}` : 'Pedido marcado como Pendiente');
     if (orderFlow.lastSavedNotice && orderFlow.lastSavedNotice.orderId === orderId) {
       orderFlow.lastSavedNotice.detail = `Actualizado a: ${isPaid ? 'Pagado (' + (methodLabels[method] || method) + ')' : 'Pendiente'}`;
@@ -5671,11 +5773,21 @@ function openPaymentModal(orderId, forcedStatus = null) {
             <button type="button" id="pay-mt-echeq" class="btn big-btn ${currentMethod === 'echeq' ? 'primary' : ''}" onclick="selectPaymentModalMethod('echeq')">
               Echeq (${cash(baseTotal)})
             </button>
-            <button type="button" id="pay-mt-mitad" class="btn big-btn ${currentMethod === 'mitad' ? 'primary' : ''}" style="grid-column:1 / -1" onclick="selectPaymentModalMethod('mitad')">
+            <button type="button" id="pay-mt-mitad" class="btn big-btn ${currentMethod === 'mitad' ? 'primary' : ''}" onclick="selectPaymentModalMethod('mitad')">
               Mitad y mitad (Ef. + Transf.)
+            </button>
+            <button type="button" id="pay-mt-otro" class="btn big-btn ${currentMethod === 'otro' ? 'primary' : ''}" style="${currentMethod === 'otro' ? 'background:#b45309!important;border-color:#92400e!important' : 'border-color:#d97706;color:#92400e;background:#fffbeb'}" onclick="selectPaymentModalMethod('otro')">
+              📝 OTRO (aclarar)
             </button>
           </div>
           <input type="hidden" id="pay-method-val" value="${currentMethod}">
+
+          <div id="pay-otro-box" class="${currentMethod === 'otro' ? '' : 'hidden'} notice" style="background:#fffbeb;border-color:#d97706;border-left-color:#b45309">
+            <div style="font-weight:800;color:#92400e;margin-bottom:6px">
+              📝 Detalle de cobro (OTRO) * — Explicá qué cobró, cómo cobró y por qué:
+            </div>
+            <textarea id="pay-otro-note" rows="3" placeholder="Ej. Cobró con mercadería / entrega parcial / otro medio / motivo..." style="width:100%;padding:7px 9px;border:1.5px solid #d97706;border-radius:6px;background:#fff;font-size:13px">${escapeHtml(currentMethod === 'otro' ? getOrderOtroPaymentNote(o) : '')}</textarea>
+          </div>
 
           <div id="pay-efectivo-info" class="${currentMethod === 'efectivo' || currentMethod === 'cheque' || currentMethod === 'echeq' || currentMethod === 'transferencia_sin_recargo' ? '' : 'hidden'} notice">
             <b>Importe a registrar:</b> <b>${cash(baseTotal)}</b> (sin recargo).
@@ -5758,6 +5870,7 @@ function selectPaymentModalMethod(mt) {
   $('pay-method-val').value = mt;
   $('pay-efectivo-info')?.classList.toggle('hidden', mt !== 'efectivo' && mt !== 'cheque' && mt !== 'echeq' && mt !== 'transferencia_sin_recargo');
   $('pay-mitad-box')?.classList.toggle('hidden', mt !== 'mitad');
+  $('pay-otro-box')?.classList.toggle('hidden', mt !== 'otro');
   $('pay-transferencia-box')?.classList.toggle('hidden', mt !== 'transferencia' && mt !== 'transferencia_sin_recargo' && mt !== 'mitad' && mt !== 'echeq');
   $('pay-mt-efectivo')?.classList.toggle('primary', mt === 'efectivo');
   $('pay-mt-transferencia')?.classList.toggle('primary', mt === 'transferencia');
@@ -5765,6 +5878,8 @@ function selectPaymentModalMethod(mt) {
   $('pay-mt-cheque')?.classList.toggle('primary', mt === 'cheque');
   $('pay-mt-echeq')?.classList.toggle('primary', mt === 'echeq');
   $('pay-mt-mitad')?.classList.toggle('primary', mt === 'mitad');
+  $('pay-mt-otro')?.classList.toggle('primary', mt === 'otro');
+  if (mt === 'otro') $('pay-otro-note')?.focus();
 }
 
 function handleReceiptFileSelected(inputEl) {
@@ -5815,6 +5930,12 @@ function submitOrderPayment(orderId) {
     return;
   }
   const mt = st === 'pagado' ? ($('pay-method-val')?.value || 'efectivo') : null;
+  let finalNote = note;
+  if (st === 'pagado' && mt === 'otro') {
+    const otroTxt = ($('pay-otro-note')?.value || '').trim();
+    if (!otroTxt) return toast('Escribí qué cobró, cómo cobró y por qué en la casilla OTRO');
+    finalNote = 'OTRO: ' + otroTxt + (note ? ' · ' + note : '');
+  }
   if (st === 'pagado' && mt === 'transferencia_sin_recargo') {
     const tfSt = getTransferNoSurchargeStatus(o);
     if (tfSt.locked) return toast('🔒 ' + tfSt.reason);
@@ -5852,7 +5973,7 @@ function submitOrderPayment(orderId) {
     receipt_name: hasRec ? tempReceipt.name : null,
     payment_receipt_data: hasRec ? tempReceipt.data : null,
     payment_receipt_name: hasRec ? tempReceipt.name : null,
-    note
+    note: finalNote
   };
   command('order_payment', payload, () => {
     closeModal();
@@ -6469,6 +6590,7 @@ let repartoOpenPayOrderId = null;
 let repartoOpenSplitOrderId = null;
 let repartoOpenCcOrderId = null;
 let repartoOpenTransfOrderId = null;
+let repartoOpenOtroOrderId = null;
 
 function toggleRepartoPayBox(orderId) {
   if (repartoOpenPayOrderId === orderId) {
@@ -6476,11 +6598,13 @@ function toggleRepartoPayBox(orderId) {
     repartoOpenSplitOrderId = null;
     repartoOpenCcOrderId = null;
     repartoOpenTransfOrderId = null;
+    repartoOpenOtroOrderId = null;
   } else {
     repartoOpenPayOrderId = orderId;
     repartoOpenSplitOrderId = null;
     repartoOpenCcOrderId = null;
     repartoOpenTransfOrderId = null;
+    repartoOpenOtroOrderId = null;
   }
   repartoPage();
 }
@@ -6489,6 +6613,7 @@ function toggleRepartoTransfOptions(orderId) {
   repartoOpenPayOrderId = orderId;
   repartoOpenSplitOrderId = null;
   repartoOpenCcOrderId = null;
+  repartoOpenOtroOrderId = null;
   repartoOpenTransfOrderId = repartoOpenTransfOrderId === orderId ? null : orderId;
   repartoPage();
 }
@@ -6497,6 +6622,7 @@ function toggleRepartoSplitInputs(orderId) {
   repartoOpenPayOrderId = orderId;
   repartoOpenCcOrderId = null;
   repartoOpenTransfOrderId = null;
+  repartoOpenOtroOrderId = null;
   repartoOpenSplitOrderId = repartoOpenSplitOrderId === orderId ? null : orderId;
   repartoPage();
 }
@@ -6505,8 +6631,24 @@ function toggleRepartoCcInputs(orderId) {
   repartoOpenPayOrderId = orderId;
   repartoOpenSplitOrderId = null;
   repartoOpenTransfOrderId = null;
+  repartoOpenOtroOrderId = null;
   repartoOpenCcOrderId = repartoOpenCcOrderId === orderId ? null : orderId;
   repartoPage();
+}
+
+function toggleRepartoOtroInputs(orderId) {
+  repartoOpenPayOrderId = orderId;
+  repartoOpenSplitOrderId = null;
+  repartoOpenTransfOrderId = null;
+  repartoOpenCcOrderId = null;
+  repartoOpenOtroOrderId = repartoOpenOtroOrderId === orderId ? null : orderId;
+  repartoPage();
+}
+
+function confirmInlineOtroPayment(orderId, inputId) {
+  const txt = String($(inputId)?.value || '').trim();
+  if (!txt) return toast('Escribí qué cobró, cómo cobró y por qué antes de confirmar');
+  quickMarkOrderPaid(orderId, 'otro', { note: txt });
 }
 
 function updateInlineCcPreview(orderId, baseTotal) {
@@ -6716,12 +6858,12 @@ function repartoPage(onlyBody = false) {
     .slice()
     .sort((a, b) => (a.client_name || '').localeCompare(b.client_name || '', 'es'));
 
-  const localities = [...new Set(allOrders.map(o => o.locality).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  const localities = dedupeLocalities(allOrders.map(o => o.locality));
   const q = String(repartoFilter.search || '').trim().toLocaleLowerCase('es-AR');
 
   const filtered = allOrders.filter(o => {
     if (repartoFilter.seller !== 'all' && !matchesSellerName(o.seller_name, repartoFilter.seller)) return false;
-    if (repartoFilter.locality !== 'all' && (o.locality || '') !== repartoFilter.locality) return false;
+    if (repartoFilter.locality !== 'all' && !sameLocality(o.locality, repartoFilter.locality)) return false;
     if (!q) return true;
     return (String(o.client_name || '') + ' ' + String(o.locality || '') + ' ' + String(o.seller_name || '') + ' #' + String(o.order_number || '')).toLocaleLowerCase('es-AR').includes(q);
   });
@@ -6816,6 +6958,7 @@ function repartoPage(onlyBody = false) {
                 const isTransfOpen = repartoOpenTransfOrderId === o.id;
                 const isSplitOpen = repartoOpenSplitOrderId === o.id;
                 const isCcOpen = repartoOpenCcOrderId === o.id;
+                const isOtroOpen = repartoOpenOtroOrderId === o.id;
                 const tfStatus = getTransferNoSurchargeStatus(o);
                 const initHalfCash = o.payment_method === 'mitad' && Number(o.paid_cash_amount) > 0
                   ? Number(o.paid_cash_amount)
@@ -6883,7 +7026,20 @@ function repartoPage(onlyBody = false) {
                               <button type="button" class="btn ${isCcOpen ? 'primary' : ''}" style="padding:5px 8px;font-size:11.5px;background:${isCcOpen ? '#9a5b13!important' : '#f5e6cc'};border-color:#c28b3a;color:${isCcOpen ? '#fff' : '#78350f'}" onclick="toggleRepartoCcInputs('${escapeHtml(o.id)}')">
                                 Cuenta corriente ▾
                               </button>
+                              <button type="button" class="btn ${isOtroOpen ? 'primary' : ''}" style="grid-column:1 / -1;padding:5px 8px;font-size:11.5px;background:${isOtroOpen ? '#b45309!important' : '#fffbeb'};border-color:#d97706;color:${isOtroOpen ? '#fff' : '#92400e'}" onclick="toggleRepartoOtroInputs('${escapeHtml(o.id)}')">
+                                📝 OTRO (aclarar qué y cómo cobró) ${isOtroOpen ? '▲' : '▾'}
+                              </button>
                             </div>
+
+                            ${isOtroOpen ? `
+                              <div style="margin-top:8px;padding:8px;background:#fffbeb;border:1.5px solid #d97706;border-radius:6px">
+                                <div style="font-size:11.5px;font-weight:800;color:#92400e;margin-bottom:5px">📝 Explicá qué cobró, cómo cobró y por qué:</div>
+                                <textarea id="rep-otro-note-${escapeHtml(o.id)}" rows="2" placeholder="Ej. Cobró con mercadería / entrega parcial / otro medio / motivo..." style="width:100%;padding:6px 8px;border:1.5px solid #d97706;border-radius:6px;background:#fff;font-size:12px"></textarea>
+                                <button type="button" class="btn primary" style="width:100%;margin-top:6px;padding:6px 8px;font-size:12px;background:#b45309!important;border-color:#92400e!important" onclick="confirmInlineOtroPayment('${escapeHtml(o.id)}','rep-otro-note-${escapeHtml(o.id)}')">
+                                  ✓ Confirmar cobro OTRO
+                                </button>
+                              </div>
+                            ` : ''}
 
                             ${isTransfOpen ? `
                               <div style="margin-top:8px;padding:8px;background:#edf4fc;border:1.5px solid #2b6cb0;border-radius:6px">
@@ -7003,7 +7159,7 @@ function getEnrichedClientsForMap() {
 
   const rows = visibleClients().filter(c => {
     if (mapState.seller !== 'all' && !matchesSellerName(c.seller_name, mapState.seller)) return false;
-    if (mapState.locality !== 'all' && (c.locality || '') !== mapState.locality) return false;
+    if (mapState.locality !== 'all' && !sameLocality(c.locality, mapState.locality)) return false;
     if (!q) return true;
     return (c.name + ' ' + (c.locality || '') + ' ' + (c.address || '') + ' ' + (c.notes || '') + ' ' + (c.seller_name || '')).toLocaleLowerCase('es-AR').includes(q);
   }).map(c => {
@@ -7116,7 +7272,7 @@ function mapPage(onlyBody = false) {
   if (!checkAccess('map')) return;
 
   const allClients = visibleClients();
-  const localities = [...new Set(allClients.map(c => c.locality).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  const localities = dedupeLocalities(allClients.map(c => c.locality));
   const { refPt, displayRows, sortedByNear, nearest, farthest } = getEnrichedClientsForMap();
   const multiRouteUrl = buildMultiStopGoogleMapsRouteUrl(sortedByNear, refPt);
 
@@ -7445,7 +7601,7 @@ function getFilteredSalesData() {
     const ts = new Date(o.created_at).getTime();
     if (ts < fromTs || ts > toTs) continue;
     if (!isViajante && statsFilter.seller !== 'all' && !matchesSellerName(o.seller_name, statsFilter.seller)) continue;
-    if (statsFilter.locality !== 'all' && (o.locality || '') !== statsFilter.locality) continue;
+    if (statsFilter.locality !== 'all' && !sameLocality(o.locality, statsFilter.locality)) continue;
     if (statsFilter.client !== 'all' && o.client_id !== statsFilter.client) continue;
 
     const matchingLines = (o.lines || []).filter(l => {
@@ -7463,7 +7619,7 @@ function getFilteredSalesData() {
     const ts = new Date(v.visited_at).getTime();
     if (ts < fromTs || ts > toTs) return false;
     if (!isViajante && statsFilter.seller !== 'all' && !matchesSellerName(v.seller_name, statsFilter.seller)) return false;
-    if (statsFilter.locality !== 'all' && (v.locality || '') !== statsFilter.locality) return false;
+    if (statsFilter.locality !== 'all' && !sameLocality(v.locality, statsFilter.locality)) return false;
     if (statsFilter.client !== 'all' && v.client_id !== statsFilter.client) return false;
     return true;
   });
@@ -7498,10 +7654,10 @@ function statsPage() {
   const visitedClientsSet = new Set([...visits.map(v => v.client_id), ...orders.map(o => o.client_id)].filter(Boolean));
   const buyingClientsSet = new Set(orders.map(o => o.client_id).filter(Boolean));
 
-  const allLocalities = [...new Set([
+  const allLocalities = dedupeLocalities([
     ...(db.clients || []).map(c => c.locality),
     ...(db.sales_orders || []).map(o => o.locality)
-  ].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  ]);
 
   let html = `
     <div class="card">
@@ -7770,19 +7926,21 @@ function renderStatsEvolution(allOrders) {
 function renderStatsByLocality(allOrders) {
   const byLoc = new Map();
   for (const c of db.clients || []) {
-    const loc = (c.locality || 'Sin localidad').trim();
-    if (!byLoc.has(loc)) {
-      byLoc.set(loc, { locality: loc, total: 0, paid: 0, pending: 0, ordersCount: 0, activeClients: new Set(), sellers: new Set() });
+    const locLabel = formatLocalityDisplay(c.locality || 'Sin localidad');
+    const locKey = normalizeLocKey(locLabel);
+    if (!byLoc.has(locKey)) {
+      byLoc.set(locKey, { locality: locLabel, total: 0, paid: 0, pending: 0, ordersCount: 0, activeClients: new Set(), sellers: new Set() });
     }
-    if (c.seller_name) byLoc.get(loc).sellers.add(c.seller_name);
+    if (c.seller_name) byLoc.get(locKey).sellers.add(c.seller_name);
   }
 
   for (const o of allOrders) {
-    const loc = (o.locality || 'Sin localidad').trim();
-    if (!byLoc.has(loc)) {
-      byLoc.set(loc, { locality: loc, total: 0, paid: 0, pending: 0, ordersCount: 0, activeClients: new Set(), sellers: new Set() });
+    const locLabel = formatLocalityDisplay(o.locality || 'Sin localidad');
+    const locKey = normalizeLocKey(locLabel);
+    if (!byLoc.has(locKey)) {
+      byLoc.set(locKey, { locality: locLabel, total: 0, paid: 0, pending: 0, ordersCount: 0, activeClients: new Set(), sellers: new Set() });
     }
-    const r = byLoc.get(loc);
+    const r = byLoc.get(locKey);
     r.total += o.filtered_total;
     if (o.payment_status === 'pagado') r.paid += o.filtered_total;
     else r.pending += o.filtered_total;
@@ -7993,9 +8151,17 @@ function renderStatsByClient(allOrders, allVisits) {
 // SECCIÓN 2: PEDIDOS Y PRECIOS (TABLAS LIMPIAS ESTILO HISTORIAL, SIN EMOJIS)
 // ============================================================================
 let commOpenTransfOrderId = null;
+let commOpenOtroOrderId = null;
 
 function toggleCommTransfOptions(orderId) {
+  commOpenOtroOrderId = null;
   commOpenTransfOrderId = commOpenTransfOrderId === orderId ? null : orderId;
+  commercialPage();
+}
+
+function toggleCommOtroOptions(orderId) {
+  commOpenTransfOrderId = null;
+  commOpenOtroOrderId = commOpenOtroOrderId === orderId ? null : orderId;
   commercialPage();
 }
 
@@ -8041,15 +8207,15 @@ function renderCommercialOrdersTab() {
     .slice()
     .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 
-  const localities = [...new Set([
+  const localities = dedupeLocalities([
     ...(db.clients || []).map(c => c.locality),
     ...allOrders.map(o => o.locality)
-  ].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  ]);
 
   const q = String(commFilter.search || '').trim().toLocaleLowerCase('es-AR');
   const filtered = allOrders.filter(o => {
     if (!isViajanteRole && commFilter.seller !== 'all' && !matchesSellerName(o.seller_name, commFilter.seller)) return false;
-    if (commFilter.locality !== 'all' && (o.locality || '') !== commFilter.locality) return false;
+    if (commFilter.locality !== 'all' && !sameLocality(o.locality, commFilter.locality)) return false;
     if (commFilter.payment !== 'all') {
       const pSt = o.payment_status === 'pagado' ? 'pagado' : o.payment_status === 'cuenta_corriente' ? 'cuenta_corriente' : 'pendiente';
       if (pSt !== commFilter.payment) return false;
@@ -8339,6 +8505,7 @@ function renderCommercialOrdersTab() {
                         ${o.payment_status !== 'pagado' ? `
                           <button class="btn primary" style="padding:4px 8px;font-size:11.5px;background:#276749!important;border-color:#22543d!important" onclick="quickMarkOrderPaid('${escapeHtml(o.id)}','efectivo')">✓ Efectivo</button>
                           <button class="btn primary" style="padding:4px 8px;font-size:11.5px;background:#2b6cb0!important;border-color:#2c5282!important" onclick="toggleCommTransfOptions('${escapeHtml(o.id)}')">✓ Transf. ${commOpenTransfOrderId === o.id ? '▲' : '▾'}</button>
+                          <button class="btn" style="padding:4px 8px;font-size:11.5px;background:${commOpenOtroOrderId === o.id ? '#b45309' : '#fffbeb'};border-color:#d97706;color:${commOpenOtroOrderId === o.id ? '#fff' : '#92400e'}" onclick="toggleCommOtroOptions('${escapeHtml(o.id)}')">📝 OTRO ${commOpenOtroOrderId === o.id ? '▲' : '▾'}</button>
                         ` : `
                           <button class="btn" style="padding:4px 8px;font-size:11.5px" onclick="quickMarkOrderPaid('${escapeHtml(o.id)}','pendiente')">Pendiente</button>
                         `}
@@ -8374,6 +8541,15 @@ function renderCommercialOrdersTab() {
                           </div>
                         `;
                       })() : ''}
+                      ${commOpenOtroOrderId === o.id && o.payment_status !== 'pagado' ? `
+                        <div style="margin-top:6px;padding:7px 9px;background:#fffbeb;border:1.5px solid #d97706;border-radius:6px;display:flex;flex-direction:column;gap:5px">
+                          <div style="font-size:11px;font-weight:800;color:#92400e">📝 OTRO — Explicá qué cobró, cómo cobró y por qué:</div>
+                          <textarea id="comm-otro-note-${escapeHtml(o.id)}" rows="2" placeholder="Ej. Cobró con mercadería / entrega parcial / otro medio / motivo..." style="width:100%;padding:5px 7px;border:1.5px solid #d97706;border-radius:6px;background:#fff;font-size:12px"></textarea>
+                          <button type="button" class="btn primary" style="padding:5px 9px;font-size:11.5px;background:#b45309!important;border-color:#92400e!important" onclick="confirmInlineOtroPayment('${escapeHtml(o.id)}','comm-otro-note-${escapeHtml(o.id)}')">
+                            ✓ Confirmar cobro OTRO
+                          </button>
+                        </div>
+                      ` : ''}
                     </td>
                   </tr>
                 `).join('')}
@@ -8437,12 +8613,12 @@ function sendSalesOrderToTotals(orderId) {
 function renderCommercialClientsTab() {
   const isViajante = user?.role === 'Viajante';
   const clients = visibleClients().slice().sort((a, b) => a.name.localeCompare(b.name, 'es'));
-  const localities = [...new Set(clients.map(c => c.locality).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  const localities = dedupeLocalities(clients.map(c => c.locality));
   const q = String(commFilter.search || '').trim().toLocaleLowerCase('es-AR');
 
   const filtered = clients.filter(c => {
     if (!isViajante && commFilter.seller !== 'all' && !matchesSellerName(c.seller_name, commFilter.seller)) return false;
-    if (commFilter.locality !== 'all' && (c.locality || '') !== commFilter.locality) return false;
+    if (commFilter.locality !== 'all' && !sameLocality(c.locality, commFilter.locality)) return false;
     const fin = getClientFinancialSummary(c.id);
     if (commFilter.payment === 'pendiente' && fin.pendingOrdersCount === 0) return false;
     if (commFilter.payment === 'pagado' && fin.pendingOrdersCount > 0) return false;
@@ -8720,11 +8896,11 @@ let totalsFilter = {
 };
 
 function toggleTotalsLocality(loc) {
-  const clean = String(loc || '').trim();
-  if (!clean) return;
-  const key = clean.toLocaleLowerCase('es-AR');
+  const clean = formatLocalityDisplay(loc);
+  const key = normalizeLocKey(clean);
+  if (!key) return;
   const cur = Array.isArray(totalsFilter.localities) ? totalsFilter.localities.slice() : [];
-  const idx = cur.findIndex(x => String(x || '').trim().toLocaleLowerCase('es-AR') === key);
+  const idx = cur.findIndex(x => normalizeLocKey(x) === key);
   if (idx >= 0) cur.splice(idx, 1);
   else cur.push(clean);
   totalsFilter.localities = cur;
@@ -8780,11 +8956,12 @@ function logisticsSummary(items) {
 }
 
 function logisticsZoneOptions() {
-  const v = new Set(db.routes || []);
-  for (const x of db.totals || []) if (x.name) v.add(x.name);
-  for (const c of db.clients || []) if (c.locality) v.add(c.locality);
-  for (const o of db.sales_orders || []) if (o.locality) v.add(o.locality);
-  return Array.from(v).sort((a, b) => a.localeCompare(b, 'es')).map(s => '<option value="' + escapeHtml(s) + '"></option>').join('');
+  return dedupeLocalities([
+    ...(db.routes || []),
+    ...(db.totals || []).map(x => x.name),
+    ...(db.clients || []).map(c => c.locality),
+    ...(db.sales_orders || []).map(o => o.locality)
+  ]).map(s => '<option value="' + escapeHtml(s) + '"></option>').join('');
 }
 
 function logisticsClientOptions() {
@@ -8797,24 +8974,27 @@ function logisticsClientOptions() {
 function getAutoTotalsFromSalesOrders(locFilter = 'all', sellerFilter = 'all') {
   const isViajante = user?.role === 'Viajante';
   const selectedLocs = Array.isArray(locFilter)
-    ? locFilter.map(s => String(s || '').trim()).filter(Boolean)
-    : (locFilter && locFilter !== 'all' ? [String(locFilter).trim()] : []);
-  const selectedLocKeys = new Set(selectedLocs.map(s => s.toLocaleLowerCase('es-AR')));
+    ? locFilter.map(s => formatLocalityDisplay(s)).filter(Boolean)
+    : (locFilter && locFilter !== 'all' ? [formatLocalityDisplay(locFilter)] : []);
+  const selectedLocKeys = new Set(selectedLocs.map(s => normalizeLocKey(s)));
 
   const validOrders = (db.sales_orders || [])
     .filter(o => o.status !== 'cancelado' && o.status !== 'anulado' && o.status !== 'borrador' && !!o.in_totals)
     .filter(o => {
       if (isViajante && !isOwnSellerRecord(o.seller_id, o.seller_name)) return false;
-      if (selectedLocKeys.size > 0 && !selectedLocKeys.has(String(o.locality || 'Sin localidad').trim().toLocaleLowerCase('es-AR'))) return false;
+      if (selectedLocKeys.size > 0 && !selectedLocKeys.has(normalizeLocKey(o.locality || 'Sin localidad'))) return false;
       if (!isViajante && sellerFilter !== 'all' && !matchesSellerName(o.seller_name, sellerFilter)) return false;
       return true;
     })
     .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 
   const lines = [];
-  const localitiesSet = new Set();
+  const localitiesByKey = new Map();
   for (const o of validOrders) {
-    if (o.locality) localitiesSet.add(String(o.locality).trim().toUpperCase());
+    if (o.locality) {
+      const k = normalizeLocKey(o.locality);
+      if (k && !localitiesByKey.has(k)) localitiesByKey.set(k, formatLocalityDisplay(o.locality).toUpperCase());
+    }
     for (const l of o.lines || []) {
       lines.push({
         code: l.code,
@@ -8825,7 +9005,7 @@ function getAutoTotalsFromSalesOrders(locFilter = 'all', sellerFilter = 'all') {
         unit_price: Number(l.unit_price) || 0,
         subtotal: Number(l.subtotal) || 0,
         client: o.client_name || 'Sin cliente',
-        dest: o.locality || 'GENERAL',
+        dest: formatLocalityDisplay(o.locality || 'GENERAL'),
         order_id: o.id,
         order_date: o.created_at,
         payment_status: o.payment_status,
@@ -8836,7 +9016,7 @@ function getAutoTotalsFromSalesOrders(locFilter = 'all', sellerFilter = 'all') {
 
   const zoneTitle = selectedLocs.length > 0
     ? selectedLocs.map(s => s.toUpperCase()).join(' - ')
-    : (localitiesSet.size ? Array.from(localitiesSet).join(' - ') : 'PEDIDOS REGISTRADOS');
+    : (localitiesByKey.size ? Array.from(localitiesByKey.values()).join(' - ') : 'PEDIDOS REGISTRADOS');
 
   return {
     sheetName: zoneTitle,
@@ -9100,15 +9280,25 @@ function totalsPage() {
     .filter(o => o.status !== 'cancelado' && o.status !== 'anulado' && o.status !== 'borrador' && !!o.in_totals)
     .filter(o => !isViajante || isOwnSellerRecord(o.seller_id, o.seller_name))
     .filter(o => isViajante || totalsFilter.seller === 'all' || matchesSellerName(o.seller_name, totalsFilter.seller));
-  const locCounts = new Map();
+  const locGroups = new Map();
   for (const o of inTotalsOrders) {
-    const loc = String(o.locality || 'Sin localidad').trim() || 'Sin localidad';
-    locCounts.set(loc, (locCounts.get(loc) || 0) + 1);
+    const nice = formatLocalityDisplay(o.locality || 'Sin localidad');
+    const key = normalizeLocKey(nice);
+    if (!locGroups.has(key)) {
+      locGroups.set(key, { key, label: nice, count: 0 });
+    } else {
+      const prev = locGroups.get(key);
+      if (/[áéíóúüñÁÉÍÓÚÜÑ]/.test(nice) && !/[áéíóúüñÁÉÍÓÚÜÑ]/.test(prev.label)) prev.label = nice;
+    }
+    locGroups.get(key).count += 1;
   }
-  const allOrderLocalities = Array.from(locCounts.keys()).sort((a, b) => a.localeCompare(b, 'es'));
+  const allOrderLocEntries = Array.from(locGroups.values()).sort((a, b) => a.label.localeCompare(b.label, 'es'));
+  const allOrderLocalities = allOrderLocEntries.map(e => e.label);
+  const locCounts = new Map(allOrderLocEntries.map(e => [e.label, e.count]));
   totalsFilter.localities = (Array.isArray(totalsFilter.localities) ? totalsFilter.localities : [])
-    .filter(sel => allOrderLocalities.some(l => l.toLocaleLowerCase('es-AR') === String(sel || '').trim().toLocaleLowerCase('es-AR')));
-  const selectedLocKeySet = new Set(totalsFilter.localities.map(s => String(s || '').trim().toLocaleLowerCase('es-AR')));
+    .filter(sel => locGroups.has(normalizeLocKey(sel)))
+    .map(sel => locGroups.get(normalizeLocKey(sel)).label);
+  const selectedLocKeySet = new Set(totalsFilter.localities.map(s => normalizeLocKey(s)));
 
   const autoData = getAutoTotalsFromSalesOrders(totalsFilter.localities, isViajante ? user.name : totalsFilter.seller);
   const pendingToPassCount = (db.sales_orders || [])
@@ -9182,7 +9372,7 @@ function totalsPage() {
         ${allOrderLocalities.length ? `
           <div style="display:flex;flex-wrap:wrap;gap:6px">
             ${allOrderLocalities.map(loc => {
-              const checked = selectedLocKeySet.has(loc.toLocaleLowerCase('es-AR'));
+              const checked = selectedLocKeySet.has(normalizeLocKey(loc));
               const cnt = locCounts.get(loc) || 0;
               const safeLoc = JSON.stringify(loc).replace(/"/g, '&quot;');
               return `
@@ -11141,6 +11331,7 @@ function renderMobileSaleOrderModal(onlyIds = null) {
                   <option value="cheque" ${st.paymentMode === 'cheque' ? 'selected' : ''}>Pagado · Cheque (${cash(totalEf)})</option>
                   <option value="echeq" ${st.paymentMode === 'echeq' ? 'selected' : ''}>Pagado · Echeq (${cash(totalEf)})</option>
                   <option value="mitad" ${st.paymentMode === 'mitad' ? 'selected' : ''}>Pagado · Mitad y Mitad</option>
+                  <option value="otro" ${st.paymentMode === 'otro' ? 'selected' : ''}>Pagado · OTRO (aclarar qué y cómo cobró)</option>
                   <option value="cuenta_corriente" ${st.paymentMode === 'cuenta_corriente' ? 'selected' : ''}>Cuenta Corriente (no suma a rendición)</option>
                   <option value="pendiente" ${st.paymentMode === 'pendiente' ? 'selected' : ''}>Pendiente de pago</option>
                 </select>
@@ -11164,6 +11355,13 @@ function renderMobileSaleOrderModal(onlyIds = null) {
                 <label style="margin:0">Diferencia por Transferencia (+10% recargo)
                   <input type="number" id="ms-mitad-tr" min="0" step="0.01" value="${escapeHtml(st.mitadTransf)}" oninput="mobileDeductDraft.mitadTransf=this.value">
                 </label>
+              </div>
+            ` : ''}
+
+            ${st.paymentMode === 'otro' ? `
+              <div style="margin-top:8px;padding:8px 10px;background:#fffbeb;border:1.5px solid #d97706;border-radius:6px">
+                <div style="font-size:12px;font-weight:800;color:#92400e;margin-bottom:4px">📝 Detalle de cobro (OTRO) * — Explicá qué cobró, cómo cobró y por qué:</div>
+                <textarea rows="2" placeholder="Ej. Cobró con mercadería / entrega parcial / otro medio / motivo..." oninput="mobileDeductDraft.otroNote=this.value" style="width:100%;padding:6px 8px;border:1.5px solid #d97706;border-radius:6px;background:#fff;font-size:12.5px">${escapeHtml(st.otroNote || '')}</textarea>
               </div>
             ` : ''}
 
@@ -11288,7 +11486,13 @@ function submitMobileVentaDirecta() {
   }
 
   const pm = st.paymentMode || 'efectivo';
+  if (pm === 'otro' && !String(st.otroNote || '').trim()) {
+    return toast('Escribí qué cobró, cómo cobró y por qué en la casilla OTRO');
+  }
   const payStatus = pm === 'cuenta_corriente' ? 'cuenta_corriente' : (pm === 'pendiente' ? 'pendiente' : 'pagado');
+  const combinedNote = pm === 'otro'
+    ? ('OTRO: ' + String(st.otroNote || '').trim() + (String(st.note || '').trim() ? ' · ' + String(st.note || '').trim() : ''))
+    : String(st.note || '').trim();
   const payload = {
     vehicle_key: st.vehicleKey,
     vehicle_name: st.vehicleName,
@@ -11302,7 +11506,7 @@ function submitMobileVentaDirecta() {
     paid_transfer_amount: pm === 'mitad' ? (Number(st.mitadTransf) || 0) : 0,
     cc_initial_payment: pm === 'cuenta_corriente' && st.ccHasInit ? (Number(st.ccInitAmount) || 0) : 0,
     cc_initial_method: pm === 'cuenta_corriente' && st.ccHasInit ? (st.ccInitMethod || 'efectivo') : 'efectivo',
-    note: String(st.note || '').trim(),
+    note: combinedNote,
     lines: cartItems.map(it => ({ code: it.code, qty: Number(it.qty) || 1, presentation: it.presentation }))
   };
 
@@ -11629,13 +11833,17 @@ function openCcPaymentModal(clientId, clientName, currentBalance) {
             <input type="number" id="cc-pay-amount" min="0.01" step="0.01" value="${bal}" style="font-weight:800;font-size:16px">
           </label>
           <label>Método de pago
-            <select id="cc-pay-method">
+            <select id="cc-pay-method" onchange="const b=$('cc-pay-otro-hint');if(b)b.classList.toggle('hidden',this.value!=='otro');if(this.value==='otro')$('cc-pay-note')?.focus()">
               <option value="efectivo">Efectivo</option>
               <option value="transferencia">Transferencia</option>
               <option value="cheque">Cheque</option>
               <option value="echeq">Echeq</option>
+              <option value="otro">📝 OTRO (aclarar abajo)</option>
             </select>
           </label>
+        </div>
+        <div id="cc-pay-otro-hint" class="hidden notice" style="margin:6px 0;background:#fffbeb;border-color:#d97706;color:#92400e;font-weight:700">
+          📝 Escribí abajo qué cobró, cómo cobró y por qué (obligatorio para OTRO):
         </div>
         ${bal > 0 ? `
           <div class="actions" style="margin:6px 0">
@@ -11643,8 +11851,8 @@ function openCcPaymentModal(clientId, clientName, currentBalance) {
             <button type="button" class="btn" style="padding:3px 8px;font-size:11.5px" onclick="$('cc-pay-amount').value=${Math.round((bal / 2) * 100) / 100}">Mitad (${cash(Math.round((bal / 2) * 100) / 100)})</button>
           </div>
         ` : ''}
-        <label>Nota / Referencia (opcional)
-          <input id="cc-pay-note" placeholder="Ej. Entregó en efectivo / Transferencia bancaria...">
+        <label>Nota / Detalle del cobro
+          <input id="cc-pay-note" placeholder="Ej. Entregó en efectivo / Transferencia / Detalle de OTRO...">
         </label>
         <div class="actions" style="margin-top:12px">
           <button class="btn primary big-btn" style="flex:1" onclick="submitCcPaymentModal('${escapeHtml(clientId)}','${escapeHtml(clientName)}')">Confirmar pago a cuenta</button>
@@ -11660,12 +11868,13 @@ function submitCcPaymentModal(clientId, clientName) {
   const method = $('cc-pay-method')?.value || 'efectivo';
   const note = ($('cc-pay-note')?.value || '').trim();
   if (amount <= 0) return toast('Ingresá un monto mayor a 0');
+  if (method === 'otro' && !note) return toast('Escribí qué cobró, cómo cobró y por qué en la nota para OTRO');
   command('cc_payment', {
     client_id: clientId || null,
     client_name: clientName,
     amount,
     method,
-    note
+    note: method === 'otro' ? ('OTRO: ' + note) : note
   }, () => {
     closeModal();
     toast(`Pago de ${cash(amount)} registrado en la Cuenta Corriente de ${clientName}`);
