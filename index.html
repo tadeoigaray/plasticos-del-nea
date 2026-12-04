@@ -12738,6 +12738,7 @@ function rendicionPage() {
 
   const visibleOrders = (db.sales_orders || []).filter(o => {
     if (o.status === 'borrador' || o.status === 'cancelado' || o.status === 'anulado') return false;
+    if (isOwnerOnlyOrder(o) && user?.role !== 'Dueño') return false;
     if (isViajanteRole) {
       return o.seller_id === user.id || matchesSellerName(o.seller_name, user.name);
     }
@@ -12841,7 +12842,12 @@ function rendicionPage() {
             <b>Comisiones:</b> Venta Presencial / Stock móvil = <b>10%</b> (Walker <b>5%</b>) · Venta Telefónica = <b>7%</b> (Walker <b>5%</b>). <b>Solo suman pedidos COBRADOS (Cuenta Corriente y Pendientes NO suman).</b>
           </p>
         </div>
-        <button class="btn" onclick="refreshData()">Actualizar</button>
+        <div class="actions">
+          <button type="button" class="btn primary" style="background:#27303f!important;border-color:#1e293b!important" onclick="printRendicion(${isViajanteRole ? JSON.stringify(user.name).replace(/"/g, '&quot;') : 'null'})">
+            🖨️ ${isViajanteRole ? 'Imprimir mi Rendición' : (rendicionState.seller !== 'all' ? `Imprimir Rendición (${escapeHtml(rendicionState.seller)})` : 'Imprimir Rendición')}
+          </button>
+          <button class="btn" onclick="refreshData()">Actualizar</button>
+        </div>
       </div>
 
       <div class="grid" style="grid-template-columns:${isOwnerRole ? '2fr 1fr' : '1fr'};gap:8px">
@@ -12912,8 +12918,13 @@ function rendicionPage() {
               · ${g.entries.length} pedido(s) cobrado(s) · Total cobrado base: <b>${cash(g.totalVentas)}</b>
             </span>
           </div>
-          <div style="background:#1e5638;color:#fff;padding:5px 12px;border-radius:6px;font-size:16px;font-weight:900">
-            GANANCIA SEMANAL: ${cash(g.totalComm)}
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn" style="background:#fff;color:#1e293b;border-color:#cbd5e1;font-weight:800;padding:5px 10px;font-size:12px" onclick="printRendicion(${JSON.stringify(g.sellerName).replace(/"/g, '&quot;')})">
+              🖨️ Imprimir Rendición
+            </button>
+            <div style="background:#1e5638;color:#fff;padding:5px 12px;border-radius:6px;font-size:16px;font-weight:900">
+              GANANCIA SEMANAL: ${cash(g.totalComm)}
+            </div>
           </div>
         </div>
 
@@ -13033,6 +13044,249 @@ function toggleOrderSaleChannel(orderId, newChannel) {
     toast(`Tipo de venta actualizado a ${newChannel === 'telefonica' ? 'Venta Telefónica (7%)' : 'Venta Presencial (10%)'}`);
     rendicionPage();
   }, true);
+}
+
+function formatPaymentMethodPlain(o) {
+  const m = String(o?.payment_method || '').toLowerCase();
+  if (m === 'efectivo') return 'Efectivo';
+  if (m === 'transferencia_sin_recargo') return 'Transf. sin rec.';
+  if (m === 'transferencia') return 'Transf. +10%';
+  if (m === 'cheque') return 'Cheque';
+  if (m === 'echeq' || m === 'icheq') return 'Echeq';
+  if (m === 'mitad') return 'Mitad y mitad';
+  if (m === 'otro') return 'Otro';
+  return 'Pagado';
+}
+
+function printRendicion(targetSellerName = null) {
+  if (!checkAccess('rendicion')) return;
+  const printEl = $('print-sheet');
+  if (!printEl) return toast('No se encontró el área de impresión');
+
+  const isViajanteRole = user?.role === 'Viajante';
+  const isOwnerRole = user?.role === 'Dueño' || user?.role === 'Moderador';
+  const effectiveSeller = isViajanteRole
+    ? user.name
+    : (targetSellerName ? String(targetSellerName).trim() : (rendicionState.seller && rendicionState.seller !== 'all' ? rendicionState.seller : null));
+
+  // Reconstruir semana activa y pedidos pagados igual que rendicionPage()
+  const weekMap = new Map();
+  const addWeek = (bucket) => { if (!weekMap.has(bucket.key)) weekMap.set(bucket.key, bucket); };
+  const currentWeek = getRendicionWeekBucket(Date.now());
+  addWeek(getRendicionWeekBucket(RENDICION_WEEK1_START_MS + 3600000));
+  addWeek(currentWeek);
+  addWeek(getRendicionWeekBucket(currentWeek.endMs + 60000));
+
+  const visibleOrders = (db.sales_orders || []).filter(o => {
+    if (o.status === 'borrador' || o.status === 'cancelado' || o.status === 'anulado') return false;
+    if (isOwnerOnlyOrder(o) && user?.role !== 'Dueño') return false;
+    if (o.payment_status !== 'pagado') return false;
+    if (isViajanteRole) return o.seller_id === user.id || matchesSellerName(o.seller_name, user.name);
+    return true;
+  });
+
+  const paidByWeek = new Map();
+  for (const o of visibleOrders) {
+    const payDate = o.paid_at || o.updated_at || o.created_at;
+    const bucket = getRendicionWeekBucket(payDate);
+    addWeek(bucket);
+    if (!paidByWeek.has(bucket.key)) paidByWeek.set(bucket.key, []);
+    paidByWeek.get(bucket.key).push({ order: o, payDate, comm: computeOrderCommission(o) });
+  }
+
+  const activeWeek = weekMap.get(rendicionState.weekKey) || currentWeek;
+  const weekEntries = (paidByWeek.get(activeWeek.key) || [])
+    .filter(e => !effectiveSeller || matchesSellerName(e.order.seller_name, effectiveSeller))
+    .slice()
+    .sort((a, b) => new Date(a.payDate) - new Date(b.payDate));
+
+  const sellerMap = new Map();
+  const ensureSeller = (name) => {
+    const clean = String(name || 'Sin vendedor').trim();
+    const key = normalizeLocKey(clean);
+    if (!sellerMap.has(key)) {
+      sellerMap.set(key, {
+        sellerName: clean,
+        entries: [],
+        totalVentas: 0,
+        walkerBase: 0,
+        walkerComm: 0,
+        presencialBase: 0,
+        presencialComm: 0,
+        telefonicaBase: 0,
+        telefonicaComm: 0,
+        totalComm: 0
+      });
+    }
+    return sellerMap.get(key);
+  };
+
+  if (effectiveSeller) ensureSeller(effectiveSeller);
+  for (const e of weekEntries) {
+    const grp = ensureSeller(e.order.seller_name);
+    grp.entries.push(e);
+    grp.totalVentas += e.comm.totalBase;
+    grp.walkerBase += e.comm.walkerBase;
+    grp.walkerComm += e.comm.walkerComm;
+    if (e.comm.channel === 'telefonica') {
+      grp.telefonicaBase += e.comm.otherBase;
+      grp.telefonicaComm += e.comm.otherComm;
+    } else {
+      grp.presencialBase += e.comm.otherBase;
+      grp.presencialComm += e.comm.otherComm;
+    }
+    grp.totalComm += e.comm.totalComm;
+  }
+
+  const groups = Array.from(sellerMap.values()).sort((a, b) => b.totalComm - a.totalComm || a.sellerName.localeCompare(b.sellerName, 'es'));
+  if (!groups.length) return toast('No hay rendiciones cargadas para imprimir en esta semana');
+
+  const nowStr = new Date().toLocaleString('es-AR');
+
+  printEl.innerHTML = groups.map((g, idx) => {
+    const bk = computePaidBreakdownByMethod(g.entries.map(e => e.order));
+    const otherBaseSum = Math.round((g.presencialBase + g.telefonicaBase) * 100) / 100;
+    const otherCommSum = Math.round((g.presencialComm + g.telefonicaComm) * 100) / 100;
+    const totalCobradoReal = Math.round((bk.efectivo + bk.transferencia + bk.cheque + bk.echeq) * 100) / 100;
+
+    return `
+      <div style="${idx > 0 ? 'page-break-before:always;' : ''}padding:2px 0;color:#000">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2.5px solid #000;padding-bottom:8px;margin-bottom:10px">
+          <div>
+            <div style="font-size:18px;font-weight:900;letter-spacing:.3px">PLÁSTICOS DEL NEA · RENDICIÓN SEMANAL</div>
+            <div style="font-size:13px;margin-top:3px">
+              <b>Viajante / Vendedor:</b> <span style="font-size:15px;font-weight:900">${escapeHtml(g.sellerName.toUpperCase())}</span>
+            </div>
+            <div style="font-size:12px;margin-top:2px">
+              <b>Período:</b> ${escapeHtml(activeWeek.label)} (corte sábado 10:00 hs)
+            </div>
+          </div>
+          <div style="text-align:right;font-size:11.5px">
+            <div><b>Emitido:</b> ${escapeHtml(nowStr)}</div>
+            <div><b>Pedidos cobrados:</b> ${g.entries.length}</div>
+            <div><b>Usuario:</b> ${escapeHtml(user?.name || '')}</div>
+          </div>
+        </div>
+
+        <table style="width:100%;border-collapse:collapse;border:2px solid #000;margin-bottom:10px;font-size:12px">
+          <thead>
+            <tr>
+              <th style="border:1px solid #000;padding:6px;text-align:center">TOTAL VENTAS COBRADAS (BASE)</th>
+              <th style="border:1px solid #000;padding:6px;text-align:center">NEA / ALTAMIRA (10% Pres. · 7% Tel.)</th>
+              <th style="border:1px solid #000;padding:6px;text-align:center">WALKER (5%)</th>
+              <th style="border:1px solid #000;padding:6px;text-align:center">GANANCIA / COMISIÓN A RENDIR</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td style="border:1px solid #000;padding:8px;text-align:center;font-size:15px;font-weight:900">${cash(g.totalVentas)}</td>
+              <td style="border:1px solid #000;padding:8px;text-align:center">
+                <div style="font-size:14px;font-weight:900">${cash(otherCommSum)}</div>
+                <div style="font-size:10.5px">Pres. 10%: ${cash(g.presencialComm)} · Tel. 7%: ${cash(g.telefonicaComm)}</div>
+              </td>
+              <td style="border:1px solid #000;padding:8px;text-align:center">
+                <div style="font-size:14px;font-weight:900">${cash(g.walkerComm)}</div>
+                <div style="font-size:10.5px">Base: ${cash(g.walkerBase)}</div>
+              </td>
+              <td style="border:2px solid #000;padding:8px;text-align:center;font-size:18px;font-weight:900">${cash(g.totalComm)}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <table style="width:100%;border-collapse:collapse;border:1.5px solid #000;margin-bottom:12px;font-size:11.5px">
+          <thead>
+            <tr>
+              <th colspan="5" style="border:1px solid #000;padding:5px 8px;text-align:left">DESGLOSE DE DINERO COBRADO POR MEDIO DE PAGO</th>
+            </tr>
+            <tr>
+              <th style="border:1px solid #000;padding:5px;text-align:center">EFECTIVO</th>
+              <th style="border:1px solid #000;padding:5px;text-align:center">TRANSFERENCIA</th>
+              <th style="border:1px solid #000;padding:5px;text-align:center">CHEQUE</th>
+              <th style="border:1px solid #000;padding:5px;text-align:center">ECHEQ</th>
+              <th style="border:1px solid #000;padding:5px;text-align:center">TOTAL COBRADO (EF/TR/CH/ECH)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td style="border:1px solid #000;padding:6px;text-align:center;font-weight:800">${cash(bk.efectivo)}</td>
+              <td style="border:1px solid #000;padding:6px;text-align:center;font-weight:800">${cash(bk.transferencia)}</td>
+              <td style="border:1px solid #000;padding:6px;text-align:center;font-weight:800">${cash(bk.cheque)}</td>
+              <td style="border:1px solid #000;padding:6px;text-align:center;font-weight:800">${cash(bk.echeq)}</td>
+              <td style="border:1px solid #000;padding:6px;text-align:center;font-weight:900">${cash(totalCobradoReal)}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h2 style="font-size:13px;margin:8px 0 6px;border-bottom:1.5px solid #000;padding-bottom:3px">DETALLE DE PEDIDOS COBRADOS (${g.entries.length})</h2>
+        <table style="width:100%;border-collapse:collapse;border:1.5px solid #000;font-size:11px">
+          <thead>
+            <tr>
+              <th style="border:1px solid #000;padding:5px 6px;text-align:left;width:14%">Fecha Cobro</th>
+              <th style="border:1px solid #000;padding:5px 6px;text-align:left;width:27%">Pedido / Cliente</th>
+              <th style="border:1px solid #000;padding:5px 6px;text-align:center;width:13%">Tipo Venta</th>
+              <th style="border:1px solid #000;padding:5px 6px;text-align:center;width:12%">Pago</th>
+              <th style="border:1px solid #000;padding:5px 6px;text-align:right;width:12%">NEA / Alt.</th>
+              <th style="border:1px solid #000;padding:5px 6px;text-align:right;width:10%">Walker 5%</th>
+              <th style="border:1px solid #000;padding:5px 6px;text-align:right;width:12%">Comisión</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${g.entries.length ? g.entries.map(({ order: o, payDate, comm }) => {
+              const isMob = o.order_source === 'stock_movil';
+              const isTel = comm.channel === 'telefonica';
+              const tipoTxt = isMob ? 'Móvil (10%)' : (isTel ? 'Telef. (7%)' : 'Pres. (10%)');
+              return `
+                <tr>
+                  <td style="border:1px solid #000;padding:4px 6px">${new Date(payDate).toLocaleDateString('es-AR')} ${new Date(payDate).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}</td>
+                  <td style="border:1px solid #000;padding:4px 6px"><b>#${o.order_number || ''}</b> · ${escapeHtml(o.client_name)} <span style="font-size:10px">(${escapeHtml(o.locality || 'S/L')})</span></td>
+                  <td style="border:1px solid #000;padding:4px 6px;text-align:center">${tipoTxt}</td>
+                  <td style="border:1px solid #000;padding:4px 6px;text-align:center">${escapeHtml(formatPaymentMethodPlain(o))}</td>
+                  <td style="border:1px solid #000;padding:4px 6px;text-align:right">
+                    <div>${cash(comm.otherBase)}</div>
+                    <div style="font-size:10px"><b>${cash(comm.otherComm)}</b></div>
+                  </td>
+                  <td style="border:1px solid #000;padding:4px 6px;text-align:right">
+                    <div>${cash(comm.walkerBase)}</div>
+                    <div style="font-size:10px"><b>${cash(comm.walkerComm)}</b></div>
+                  </td>
+                  <td style="border:1px solid #000;padding:4px 6px;text-align:right;font-weight:900">${cash(comm.totalComm)}</td>
+                </tr>
+              `;
+            }).join('') : `
+              <tr>
+                <td colspan="7" style="border:1px solid #000;padding:12px;text-align:center">Sin pedidos cobrados en este período.</td>
+              </tr>
+            `}
+            <tr style="font-weight:900">
+              <td colspan="4" style="border:1.5px solid #000;padding:6px;text-align:right">TOTALES DE LA SEMANA (${g.entries.length} ped.)</td>
+              <td style="border:1.5px solid #000;padding:6px;text-align:right">
+                <div>${cash(otherBaseSum)}</div>
+                <div style="font-size:10.5px">${cash(otherCommSum)}</div>
+              </td>
+              <td style="border:1.5px solid #000;padding:6px;text-align:right">
+                <div>${cash(g.walkerBase)}</div>
+                <div style="font-size:10.5px">${cash(g.walkerComm)}</div>
+              </td>
+              <td style="border:2px solid #000;padding:6px;text-align:right;font-size:13px">${cash(g.totalComm)}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:26px;page-break-inside:avoid">
+          <div style="border-top:1px solid #000;padding-top:6px;text-align:center;font-size:11.5px">
+            <b>Firma y Aclaración · ${escapeHtml(g.sellerName)}</b><br>
+            <span style="font-size:10px">Viajante / Vendedor</span>
+          </div>
+          <div style="border-top:1px solid #000;padding-top:6px;text-align:center;font-size:11.5px">
+            <b>Firma y Aclaración · Administración / Dueño</b><br>
+            <span style="font-size:10px">Plásticos del NEA · Conforme Rendición</span>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  window.print();
 }
 
 startApp();
