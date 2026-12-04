@@ -2011,8 +2011,53 @@ function isOwnSellerRecord(sellerId, sellerName) {
   return false;
 }
 
+function isOwnerOnlyClient(c) {
+  if (!c) return false;
+  return !!c.owner_only || normalizeLocKey(c.name) === 'limpishop';
+}
+
+function isManualPricingClient(c) {
+  if (!c) return false;
+  return !!c.manual_pricing || normalizeLocKey(c.name) === 'limpishop';
+}
+
+function isExcludedFromTotalsRepartoClient(c) {
+  if (!c) return false;
+  return !!c.exclude_totals_reparto || !!c.owner_only || normalizeLocKey(c.name) === 'limpishop';
+}
+
+function findClientObjForOrder(o) {
+  if (!o) return null;
+  if (o.client_id) {
+    const byId = (db.clients || []).find(c => c.id === o.client_id);
+    if (byId) return byId;
+  }
+  const nk = normalizeLocKey(o.client_name);
+  if (!nk) return null;
+  return (db.clients || []).find(c => normalizeLocKey(c.name) === nk) || null;
+}
+
+function isOwnerOnlyOrder(o) {
+  if (!o) return false;
+  if (normalizeLocKey(o.client_name) === 'limpishop') return true;
+  return isOwnerOnlyClient(findClientObjForOrder(o));
+}
+
+function isManualPricingOrder(o) {
+  if (!o) return false;
+  if (normalizeLocKey(o.client_name) === 'limpishop') return true;
+  return isManualPricingClient(findClientObjForOrder(o));
+}
+
+function isExcludedFromTotalsRepartoOrder(o) {
+  if (!o) return false;
+  if (normalizeLocKey(o.client_name) === 'limpishop') return true;
+  return isExcludedFromTotalsRepartoClient(findClientObjForOrder(o));
+}
+
 function canSeeClient(c) {
   if (!user || !c) return false;
+  if (isOwnerOnlyClient(c) && user.role !== 'Dueño') return false;
   if (user.role === 'Viajante') {
     return isOwnSellerRecord(c.seller_id, c.seller_name);
   }
@@ -2095,6 +2140,7 @@ function getClientFinancialSummary(clientId) {
 // Aplica -10% automático SOLAMENTE en Refrigerantes y Agua destilada 5 L Altamira para los clientes habilitados
 function getProductPrice(p, clientObj, presMode) {
   if (!p) return 0;
+  if (isManualPricingClient(clientObj)) return 0;
   const mode = presMode || unit(p);
   if (clientObj?.custom_prices && clientObj.custom_prices[p.codigo] != null && Number(clientObj.custom_prices[p.codigo]) > 0) {
     return Number(clientObj.custom_prices[p.codigo]);
@@ -3822,6 +3868,7 @@ function clearOrderDraft() {
   orderFlow.saleChannel = 'presencial';
   orderFlow.paymentMode = 'pendiente';
   orderFlow.paymentOtroNote = '';
+  orderFlow.manualTotalAmount = '';
   orderFlow.editingOrderId = null;
   try { localStorage.removeItem(draftKey()); } catch {}
 }
@@ -4090,9 +4137,14 @@ function renderAgileClientBar(selectedClient) {
             <div style="font-size:15.5px;font-weight:900;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">👤 ${escapeHtml(selectedClient.name)}</div>
             <div style="font-size:12px;color:#475569;margin-top:2px;display:flex;gap:5px;flex-wrap:wrap;align-items:center">
               <span>${escapeHtml(selectedClient.locality || 'Sin localidad')}</span>
-              <span class="pill ${selectedClient.price_tier === 'lista' ? 'pendiente' : 'entregado'}">${selectedClient.price_tier === 'lista' ? 'Lista' : 'Promo'}</span>
-              ${clientHasAltamira5LDiscount(selectedClient) ? `<span class="pill entregado">-10% Alt. 5L</span>` : ''}
-              ${hasCustom ? `<span class="pill entregado">Precio esp.</span>` : ''}
+              ${isManualPricingClient(selectedClient) ? `
+                <span class="pill" style="background:#fef3c7;border-color:#d97706;color:#92400e">🔒 Solo Dueños · Sin Totales/Reparto</span>
+                <span class="pill" style="background:#e0e7ff;border-color:#4f46e5;color:#3730a3">💵 Monto manual</span>
+              ` : `
+                <span class="pill ${selectedClient.price_tier === 'lista' ? 'pendiente' : 'entregado'}">${selectedClient.price_tier === 'lista' ? 'Lista' : 'Promo'}</span>
+                ${clientHasAltamira5LDiscount(selectedClient) ? `<span class="pill entregado">-10% Alt. 5L</span>` : ''}
+                ${hasCustom ? `<span class="pill entregado">Precio esp.</span>` : ''}
+              `}
             </div>
           </div>
           <div style="display:flex;gap:5px;flex-shrink:0">
@@ -4425,6 +4477,7 @@ function newOrderPage() {
     }
     const isWalker = brandOf(p) === 'walker';
     const pres = orderFlow.activePres || (isWalker ? 'unidad' : unit(p));
+    const isManualCli = isManualPricingClient(selectedClient);
     const pr = getProductPrice(p, selectedClient, pres);
     const qtyVal = Math.max(1, Math.floor(Number(orderFlow.activeQty) || 1));
     const sub = Math.round(pr * qtyVal * 100) / 100;
@@ -4449,14 +4502,16 @@ function newOrderPage() {
         </div>
         <div style="margin-top:4px;font-size:13px;color:#475569">
           ${escapeHtml(pres)}${isWalker && pres === 'caja' ? ` x ${walkerBoxUnits(p)} u.` : (factor(p) > 1 ? ` x ${factor(p)} u.` : '')} ·
-          <b style="color:#1e6b43;font-size:15px">${pr > 0 ? cash(pr) : 'A confirmar'}</b> c/u
-          ${clientHasAltamira5LDiscount(selectedClient) && isAltamira5LDiscountProduct(p) ? ' <span class="pill entregado">-10%</span>' : ''}
+          ${isManualCli
+            ? '<b style="color:#4f46e5;font-size:14px">💵 Monto a definir por Dueño</b>'
+            : `<b style="color:#1e6b43;font-size:15px">${pr > 0 ? cash(pr) : 'A confirmar'}</b> c/u`}
+          ${!isManualCli && clientHasAltamira5LDiscount(selectedClient) && isAltamira5LDiscountProduct(p) ? ' <span class="pill entregado">-10%</span>' : ''}
         </div>
 
         ${isWalker ? `
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px">
-            <button type="button" class="agile-choice-btn ${pres === 'unidad' ? 'active' : ''}" onclick="orderFlow.activePres='unidad';newOrderPage()">Unidad (${cash(getProductPrice(p, selectedClient, 'unidad'))})</button>
-            <button type="button" class="agile-choice-btn ${pres === 'caja' ? 'active' : ''}" onclick="orderFlow.activePres='caja';newOrderPage()">Caja x${walkerBoxUnits(p)} (${cash(getProductPrice(p, selectedClient, 'caja'))})</button>
+            <button type="button" class="agile-choice-btn ${pres === 'unidad' ? 'active' : ''}" onclick="orderFlow.activePres='unidad';newOrderPage()">Unidad${isManualCli ? '' : ` (${cash(getProductPrice(p, selectedClient, 'unidad'))})`}</button>
+            <button type="button" class="agile-choice-btn ${pres === 'caja' ? 'active' : ''}" onclick="orderFlow.activePres='caja';newOrderPage()">Caja x${walkerBoxUnits(p)}${isManualCli ? '' : ` (${cash(getProductPrice(p, selectedClient, 'caja'))})`}</button>
           </div>
         ` : ''}
 
@@ -4477,7 +4532,7 @@ function newOrderPage() {
         <div class="agile-qty-stepper">
           <button type="button" class="agile-step-btn minus" onclick="orderFlow.activeQty=Math.max(1,(Number(orderFlow.activeQty)||1)-1);newOrderPage()">−</button>
           <input type="number" min="1" step="1" class="agile-qty-input" value="${qtyVal}" onclick="this.select()"
-            oninput="orderFlow.activeQty=Math.max(1,parseInt(this.value,10)||1);if($('agile-qty-sub'))$('agile-qty-sub').textContent=cash(${pr}*orderFlow.activeQty)">
+            oninput="orderFlow.activeQty=Math.max(1,parseInt(this.value,10)||1);if($('agile-qty-sub'))$('agile-qty-sub').textContent=${isManualCli ? "orderFlow.activeQty+' "+escapeHtml(pres)+"(s) · Monto manual'" : "cash("+pr+"*orderFlow.activeQty)"}">
           <button type="button" class="agile-step-btn plus" onclick="orderFlow.activeQty=(Number(orderFlow.activeQty)||1)+1;newOrderPage()">+</button>
         </div>
 
@@ -4489,8 +4544,8 @@ function newOrderPage() {
         </div>
 
         <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;background:#f8fafc;border-radius:10px;margin-bottom:12px">
-          <span style="font-size:13px;color:#475569;font-weight:700">Subtotal de este ítem:</span>
-          <span id="agile-qty-sub" style="font-size:20px;font-weight:900;color:#1e6b43">${cash(sub)}</span>
+          <span style="font-size:13px;color:#475569;font-weight:700">${isManualCli ? 'Cantidad a sumar (sin precio auto.):' : 'Subtotal de este ítem:'}</span>
+          <span id="agile-qty-sub" style="font-size:${isManualCli ? '16px;color:#4f46e5' : '20px;color:#1e6b43'};font-weight:900">${isManualCli ? `${n(qtyVal)} ${escapeHtml(pres)}(s) · Monto manual` : cash(sub)}</span>
         </div>
 
         <button type="button" class="agile-add-btn" onclick="agileAddActiveToCart('same_group')">
@@ -4502,10 +4557,12 @@ function newOrderPage() {
       </div>
     `;
   } else if (view === 'close_order') {
+    const isManualCli = isManualPricingClient(selectedClient);
     const curPay = orderFlow.paymentMode || 'pendiente';
     const curChan = orderFlow.saleChannel === 'telefonica' ? 'telefonica' : 'presencial';
     orderFlow.saleChannel = curChan;
-    const finalDisplayTotal = curPay === 'transferencia' ? cartTotalTransf : cartTotal;
+    const manualNum = Math.max(0, Number(orderFlow.manualTotalAmount) || 0);
+    const finalDisplayTotal = isManualCli ? manualNum : (curPay === 'transferencia' ? cartTotalTransf : cartTotal);
 
     bodyHtml = `
       <div class="agile-step-nav">
@@ -4527,7 +4584,11 @@ function newOrderPage() {
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid #eef2f6">
               <div style="min-width:0;flex:1">
                 <div style="font-weight:800;font-size:14px;color:#0f172a">${escapeHtml(it.name)}</div>
-                <div class="muted">${escapeHtml(it.presentation)} · ${cash(it.unit_price)} c/u · <b style="color:#1e6b43">${cash(it.subtotal)}</b></div>
+                <div class="muted">
+                  ${isManualCli
+                    ? `<b>${n(it.qty)} ${escapeHtml(it.presentation)}${it.qty === 1 ? '' : 's'}</b> (${n(it.units)} u.) · <span style="color:#4f46e5;font-weight:700">Monto manual</span>`
+                    : `${escapeHtml(it.presentation)} · ${cash(it.unit_price)} c/u · <b style="color:#1e6b43">${cash(it.subtotal)}</b>`}
+                </div>
               </div>
               <div style="display:flex;align-items:center;gap:5px">
                 <button type="button" class="btn" style="padding:6px 11px;font-size:15px" onclick="agileAdjustCartKey(${safeKey}, -1)">−</button>
@@ -4538,16 +4599,26 @@ function newOrderPage() {
           `;
         }).join('') : `<div class="muted" style="padding:14px;text-align:center">No hay artículos cargados. Tocá <b>"+ Seguir agregando"</b>.</div>`}
 
-        <div style="margin-top:12px;padding:10px 12px;background:#f8fafc;border-radius:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-          <div>
-            <div class="muted">Efectivo / Transf. sin recargo</div>
-            <div style="font-size:21px;font-weight:900;color:#1e6b43">${cash(cartTotal)}</div>
+        ${isManualCli ? `
+          <div style="margin-top:12px;padding:12px;background:#eef2ff;border:2px solid #4f46e5;border-radius:10px">
+            <div style="font-size:13px;font-weight:900;color:#312e81;margin-bottom:4px">💵 Monto a cobrar para ${escapeHtml(selectedClient.name)} (lo ponés vos — Dueño)</div>
+            <div class="muted" style="font-size:11.5px;margin-bottom:8px">Los artículos se suman en cantidad (${n(cartPackages)} bultos), pero <b>no se suma plata automáticamente</b>. Ingresá cuánto cobrar o dejalo vacío para definirlo después en <b>Pedidos y precios</b>.</div>
+            <input type="number" min="0" step="0.01" id="agile-manual-total-input" class="agile-search" placeholder="Ej. 150000 (opcional — podés ponerlo después)" value="${escapeHtml(orderFlow.manualTotalAmount || '')}"
+              oninput="orderFlow.manualTotalAmount=this.value;const v=Math.max(0,Number(this.value)||0);if($('agile-close-btn-lbl'))$('agile-close-btn-lbl').textContent=v>0?cash(v):'Monto a definir'" style="background:#fff;font-weight:800;font-size:16px">
+            <div class="muted" style="font-size:11px;margin-top:5px;color:#92400e">🔒 Este pedido solo lo ven los <b>Dueños</b> en <b>Pedidos y precios</b> (no pasa a Totales ni a Reparto).</div>
           </div>
-          <div style="text-align:right">
-            <div class="muted">Transferencia +10%</div>
-            <div style="font-size:16px;font-weight:800;color:#334155">${cash(cartTotalTransf)}</div>
+        ` : `
+          <div style="margin-top:12px;padding:10px 12px;background:#f8fafc;border-radius:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+            <div>
+              <div class="muted">Efectivo / Transf. sin recargo</div>
+              <div style="font-size:21px;font-weight:900;color:#1e6b43">${cash(cartTotal)}</div>
+            </div>
+            <div style="text-align:right">
+              <div class="muted">Transferencia +10%</div>
+              <div style="font-size:16px;font-weight:800;color:#334155">${cash(cartTotalTransf)}</div>
+            </div>
           </div>
-        </div>
+        `}
       </div>
 
       <div class="card" style="background:#fff">
@@ -4581,19 +4652,20 @@ function newOrderPage() {
         <input class="agile-search" placeholder="Observación opcional (horario, entrega...)" value="${escapeHtml(orderFlow.notes)}" oninput="orderFlow.notes=this.value;saveDraftToStorage()" style="margin-bottom:12px">
 
         <button type="button" class="agile-add-btn" ${!cartItems.length ? 'disabled style="opacity:.45"' : ''} onclick="submitFinalSalesOrder('pendiente', orderFlow.paymentMode || 'pendiente')">
-          ✓ Confirmar y Cerrar Pedido (${cash(finalDisplayTotal)})
+          ✓ Confirmar y Cerrar Pedido (<span id="agile-close-btn-lbl">${isManualCli ? (finalDisplayTotal > 0 ? cash(finalDisplayTotal) : 'Monto a definir') : cash(finalDisplayTotal)}</span>)
         </button>
       </div>
     `;
   }
 
+  const isManualCliBar = isManualPricingClient(selectedClient);
   const bottomBarHtml = view !== 'close_order' ? `
     <div class="agile-bottom-bar">
       <div style="cursor:pointer;flex:1;min-width:0" onclick="if(${cartItems.length}){orderFlow.mobileView='close_order';newOrderPage();window.scrollTo({top:0,behavior:'smooth'})}else{toast('Agregá al menos un producto primero')}">
         <div style="font-size:11.5px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
           ${cartItems.length ? `Pedido abierto · ${cartItems.length} art. (${cartPackages} bultos) · Tocá para ver` : 'Pedido abierto · sin artículos todavía'}
         </div>
-        <div style="font-size:17px;font-weight:900;color:#fff">${cash(cartTotal)}</div>
+        <div style="font-size:17px;font-weight:900;color:#fff">${isManualCliBar ? (Number(orderFlow.manualTotalAmount) > 0 ? cash(Number(orderFlow.manualTotalAmount)) + ' (manual)' : '💵 Monto manual (Dueño)') : cash(cartTotal)}</div>
       </div>
       <button type="button" class="agile-close-btn" ${!cartItems.length ? 'disabled' : ''} onclick="orderFlow.mobileView='close_order';newOrderPage();window.scrollTo({top:0,behavior:'smooth'})">
         Cerrar pedido ›
@@ -5410,6 +5482,10 @@ function submitFinalSalesOrder(targetStatus = 'pendiente', paymentChoice = 'pend
     return toast('Escribí el detalle de qué cobró y cómo cobró en la casilla OTRO');
   }
 
+  const isManualCli = isManualPricingClient(selectedClient);
+  const manualAmt = isManualCli
+    ? Math.max(0, Math.round((Number($('agile-manual-total-input')?.value ?? orderFlow.manualTotalAmount) || 0) * 100) / 100)
+    : 0;
   const isDirectPaid = paymentChoice === 'efectivo' || paymentChoice === 'transferencia';
   const payMethod = paymentChoice === 'transferencia' ? 'transferencia' : (paymentChoice === 'efectivo' ? 'efectivo' : null);
 
@@ -5420,6 +5496,7 @@ function submitFinalSalesOrder(targetStatus = 'pendiente', paymentChoice = 'pend
     sale_channel: orderFlow.saleChannel,
     payment_status: isDirectPaid ? 'pagado' : 'pendiente',
     payment_method: payMethod,
+    manual_total_amount: isManualCli ? manualAmt : undefined,
     notes: orderFlow.notes || '',
     lines: items.map(x => ({
       code: x.code,
@@ -5430,7 +5507,7 @@ function submitFinalSalesOrder(targetStatus = 'pendiente', paymentChoice = 'pend
   };
 
   command('sales_order', payload, (res) => {
-    const savedTotal = Math.round(items.reduce((s, x) => s + x.subtotal, 0) * 100) / 100;
+    const savedTotal = isManualCli ? manualAmt : Math.round(items.reduce((s, x) => s + x.subtotal, 0) * 100) / 100;
     const savedTransf = Math.round(savedTotal * 1.10 * 100) / 100;
     const clientName = selectedClient.name;
     const locality = selectedClient.locality || 'Sin localidad';
@@ -5441,7 +5518,7 @@ function submitFinalSalesOrder(targetStatus = 'pendiente', paymentChoice = 'pend
       orderFlow.lastSavedNotice = {
         orderId: createdOrderId,
         title: `Pedido cerrado para ${clientName} (${locality})`,
-        detail: `${items.length} producto(s) · Efectivo: ${cash(savedTotal)} · Estado: ${payLabel}`
+        detail: `${items.length} producto(s) · ${isManualCli ? (savedTotal > 0 ? 'Monto manual: ' + cash(savedTotal) : 'Monto a definir por Dueño') : 'Efectivo: ' + cash(savedTotal)} · Estado: ${payLabel}`
       };
       toast(`Pedido cerrado · ${payLabel}`);
       newOrderPage();
@@ -5623,6 +5700,7 @@ function editExistingOrder(orderId) {
   orderFlow.clientId = ord.client_id;
   orderFlow.editingOrderId = ord.id;
   orderFlow.notes = ord.notes || '';
+  orderFlow.manualTotalAmount = isManualPricingOrder(ord) && Number(ord.total_amount) > 0 ? String(ord.total_amount) : '';
   orderFlow.saleChannel = getOrderSaleChannel(ord);
   orderFlow.cart = {};
   for (const l of ord.lines || []) {
@@ -6867,6 +6945,7 @@ function repartoPage(onlyBody = false) {
   const isRepartidorOnly = user?.role === 'Repartidor' || user?.role === 'Soplador';
   const allOrders = (db.sales_orders || [])
     .filter(o => o.status !== 'cancelado' && o.status !== 'anulado' && o.status !== 'borrador')
+    .filter(o => !isExcludedFromTotalsRepartoOrder(o))
     .filter(o => (isRepartidorOnly || repartoFilter.onlyPending) ? (o.payment_status !== 'pagado' && o.payment_status !== 'cuenta_corriente') : true)
     .slice()
     .sort((a, b) => (a.client_name || '').localeCompare(b.client_name || '', 'es'));
@@ -8211,6 +8290,7 @@ function renderCommercialOrdersTab() {
   const allOrders = (db.sales_orders || [])
     .filter(o => {
       if (o.status === 'borrador' || o.status === 'cancelado' || o.status === 'anulado') return false;
+      if (isOwnerOnlyOrder(o) && user?.role !== 'Dueño') return false;
       // Cada vendedor (Mónica, Potchka, etc.) ve ÚNICAMENTE sus propios pedidos/ventas
       if (isViajanteRole) {
         return o.seller_id === user.id || matchesSellerName(o.seller_name, user.name);
@@ -8357,11 +8437,14 @@ function renderCommercialOrdersTab() {
           <p class="muted" style="margin:2px 0 0">${isViajanteRole ? 'Aquí ves únicamente tus ventas y pedidos registrados.' : 'Los pedidos cargados llegan acá separados por viajante.'} Tocá <b>"Pasar a Totales"</b> para enviar a Totales o <b>"Remito"</b> para imprimir el Remito X.</p>
         </div>
         <div class="actions">
-          ${filtered.length ? `
-            <button class="btn primary" style="background:#2b6cb0!important;border-color:#2c5282!important" onclick="passFilteredOrdersToTotals(${JSON.stringify(filtered.map(o => o.id)).replace(/"/g, '&quot;')})">
-              Pasar todos los mostrados a Totales (${filtered.length})
+          ${(() => {
+            const passableAll = filtered.filter(o => !isExcludedFromTotalsRepartoOrder(o));
+            return passableAll.length ? `
+            <button class="btn primary" style="background:#2b6cb0!important;border-color:#2c5282!important" onclick="passFilteredOrdersToTotals(${JSON.stringify(passableAll.map(o => o.id)).replace(/"/g, '&quot;')})">
+              Pasar todos los mostrados a Totales (${passableAll.length})
             </button>
-          ` : ''}
+          ` : '';
+          })()}
           <button class="btn" onclick="go('totals')">Ir a Totales (${inTotalsCount})</button>
           <button class="btn primary" onclick="go('new_order')">+ Nuevo pedido</button>
         </div>
@@ -8399,8 +8482,9 @@ function renderCommercialOrdersTab() {
         if (o.payment_status === 'cuenta_corriente') return s + (o.paid_cc_amount != null ? Number(o.paid_cc_amount) : Math.max(0, amt - (Number(o.cc_initial_payment) || 0)));
         return s + amt;
       }, 0);
-      const grpInTotals = grp.orders.filter(o => !!o.in_totals).length;
-      const grpIdsJson = JSON.stringify(grp.orders.map(o => o.id)).replace(/"/g, '&quot;');
+      const grpInTotals = grp.orders.filter(o => !!o.in_totals && !isExcludedFromTotalsRepartoOrder(o)).length;
+      const grpPassableIds = grp.orders.filter(o => !isExcludedFromTotalsRepartoOrder(o)).map(o => o.id);
+      const grpIdsJson = JSON.stringify(grpPassableIds).replace(/"/g, '&quot;');
       const isMySellerBlock = matchesSellerName(grp.sellerName, user?.name);
       const showSellerStatsBar = isOwnerRole || isMySellerBlock;
 
@@ -8417,9 +8501,11 @@ function renderCommercialOrdersTab() {
               </span>
             </div>
             <div class="actions">
-              <button class="btn primary" style="background:#2b6cb0!important;border-color:#38bdf8!important" onclick="passFilteredOrdersToTotals(${grpIdsJson}, true)">
-                Pasar todos los de ${escapeHtml(grp.sellerName)} a Totales
-              </button>
+              ${grpPassableIds.length ? `
+                <button class="btn primary" style="background:#2b6cb0!important;border-color:#38bdf8!important" onclick="passFilteredOrdersToTotals(${grpIdsJson}, true)">
+                  Pasar todos los de ${escapeHtml(grp.sellerName)} a Totales
+                </button>
+              ` : ''}
               ${grpInTotals > 0 ? `
                 <button class="btn" style="background:#334155;color:#f1f5f9;border-color:#475569" onclick="passFilteredOrdersToTotals(${grpIdsJson}, false)">
                   Quitar de Totales
@@ -8497,13 +8583,28 @@ function renderCommercialOrdersTab() {
                         `).join('')}
                       </div>
                     </td>
-                    <td><b>${cash(o.total_amount)}</b></td>
+                    <td>
+                      ${isManualPricingOrder(o) ? `
+                        <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">
+                          ${Number(o.total_amount) > 0
+                            ? `<div><b>${cash(o.total_amount)}</b> <span class="pill" style="background:#e0e7ff;border-color:#4f46e5;color:#3730a3;font-size:10px;padding:1px 5px">Manual</span></div>`
+                            : `<span style="color:#b45309;font-weight:800;font-size:12px">A definir por Dueño</span>`}
+                          ${user?.role === 'Dueño' ? `
+                            <button type="button" class="btn primary" style="padding:3px 8px;font-size:11px;background:#4f46e5!important;border-color:#4338ca!important" onclick="openManualOrderAmountModal('${escapeHtml(o.id)}')">
+                              ${Number(o.total_amount) > 0 ? '✎ Editar monto' : '💵 Poner monto a cobrar'}
+                            </button>
+                          ` : ''}
+                        </div>
+                      ` : `<b>${cash(o.total_amount)}</b>`}
+                    </td>
                     <td>
                       ${renderPaymentBadge(o)}
                       ${o.payment_receipt_data ? ` <button class="btn" style="padding:2px 6px;font-size:11px;margin-left:3px" onclick="viewReceiptModal('${escapeHtml(o.id)}')">Comprobante</button>` : ''}
                     </td>
                     <td>
-                      ${o.in_totals ? `
+                      ${isExcludedFromTotalsRepartoOrder(o) ? `
+                        <span class="pill" style="background:#fef3c7;border-color:#d97706;color:#92400e;font-size:10.5px;padding:3px 7px">🔒 Solo Pedidos y precios</span>
+                      ` : (o.in_totals ? `
                         <button class="btn" style="background:#d3e6da;border-color:#7fb093;color:#1e5638;padding:4px 9px;font-size:11.5px" onclick="toggleOrderInTotals('${escapeHtml(o.id)}', false)" title="Clic para quitar de Totales">
                           ✓ En Totales
                         </button>
@@ -8511,7 +8612,7 @@ function renderCommercialOrdersTab() {
                         <button class="btn primary" style="background:#2b6cb0!important;border-color:#2c5282!important;padding:5px 10px;font-size:11.5px" onclick="toggleOrderInTotals('${escapeHtml(o.id)}', true)">
                           Pasar a Totales
                         </button>
-                      `}
+                      `)}
                     </td>
                     <td>
                       <div class="actions">
@@ -8587,6 +8688,51 @@ function passFilteredOrdersToTotals(ids, flag = true) {
   if (!Array.isArray(ids) || !ids.length) return;
   command('pass_to_totals', { ids, in_totals: !!flag }, () => {
     toast(flag ? `${ids.length} pedido(s) pasado(s) a Totales` : `${ids.length} pedido(s) quitado(s) de Totales`);
+    go(page);
+  }, true);
+}
+
+function openManualOrderAmountModal(orderId) {
+  if (user?.role !== 'Dueño') return toast('Solo el Dueño puede definir el monto a cobrar');
+  const o = (db.sales_orders || []).find(x => x.id === orderId);
+  if (!o) return toast('Pedido no encontrado');
+  const curAmt = Number(o.total_amount) || 0;
+  const totalPkgs = (o.lines || []).reduce((s, l) => s + (Number(l.qty) || 0), 0);
+  $('modal-root').innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="text-align:left;max-width:460px">
+        <h2 style="margin:0 0 4px;color:#312e81">💵 Definir monto a cobrar · Pedido #${o.order_number || ''}</h2>
+        <p class="muted" style="margin:0 0 10px">
+          Cliente: <b>${escapeHtml(o.client_name)}</b> · ${totalPkgs} bulto(s) pedidos:
+        </p>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:12px">
+          ${(o.lines || []).map(l => `
+            <span class="pill" style="background:#f1f5f9;border-color:#cbd5e1;color:#1e293b;font-size:11.5px;padding:3px 7px">
+              <b>${n(l.qty)} ${escapeHtml(l.presentation)}</b> · ${escapeHtml(l.name)}
+            </span>
+          `).join('')}
+        </div>
+        <label style="margin:0 0 12px;font-weight:800">Cantidad a cobrar ($ ARS)
+          <input id="manual-amt-input" type="number" inputmode="decimal" min="0" step="0.01" value="${curAmt > 0 ? curAmt : ''}" placeholder="Ej. 150000" style="font-size:20px;font-weight:900;padding:10px;margin-top:4px">
+        </label>
+        <div class="actions">
+          <button type="button" class="btn primary big-btn" style="flex:1;background:#4f46e5!important;border-color:#4338ca!important" onclick="saveManualOrderAmount('${escapeHtml(o.id)}')">✓ Guardar monto a cobrar</button>
+          <button type="button" class="btn big-btn" onclick="closeModal()">Cancelar</button>
+        </div>
+      </div>
+    </div>
+  `;
+  setTimeout(() => { $('manual-amt-input')?.focus(); $('manual-amt-input')?.select(); }, 40);
+}
+
+function saveManualOrderAmount(orderId) {
+  if (user?.role !== 'Dueño') return toast('Solo el Dueño puede modificar el monto');
+  const raw = $('manual-amt-input')?.value;
+  const val = Math.round((Number(raw) || 0) * 100) / 100;
+  if (!Number.isFinite(val) || val < 0) return toast('Ingresá un monto válido mayor o igual a 0');
+  command('order_set_manual_amount', { id: orderId, total_amount: val }, () => {
+    closeModal();
+    toast(val > 0 ? `✓ Monto a cobrar guardado: ${cash(val)}` : 'Monto dejado en $0 (A definir)');
     go(page);
   }, true);
 }
@@ -8978,8 +9124,8 @@ function logisticsZoneOptions() {
 }
 
 function logisticsClientOptions() {
-  const v = new Set(visibleClients().map(c => c.name).filter(Boolean));
-  for (const t of db.totals || []) for (const l of t.lines || []) if (l.client) v.add(l.client);
+  const v = new Set(visibleClients().filter(c => !isExcludedFromTotalsRepartoClient(c)).map(c => c.name).filter(Boolean));
+  for (const t of db.totals || []) for (const l of t.lines || []) if (l.client && normalizeLocKey(l.client) !== 'limpishop') v.add(l.client);
   return Array.from(v).sort((a, b) => a.localeCompare(b, 'es')).map(s => '<option value="' + escapeHtml(s) + '"></option>').join('');
 }
 
@@ -8992,7 +9138,7 @@ function getAutoTotalsFromSalesOrders(locFilter = 'all', sellerFilter = 'all') {
   const selectedLocKeys = new Set(selectedLocs.map(s => normalizeLocKey(s)));
 
   const validOrders = (db.sales_orders || [])
-    .filter(o => o.status !== 'cancelado' && o.status !== 'anulado' && o.status !== 'borrador' && !!o.in_totals)
+    .filter(o => o.status !== 'cancelado' && o.status !== 'anulado' && o.status !== 'borrador' && !!o.in_totals && !isExcludedFromTotalsRepartoOrder(o))
     .filter(o => {
       if (isViajante && !isOwnSellerRecord(o.seller_id, o.seller_name)) return false;
       if (selectedLocKeys.size > 0 && !selectedLocKeys.has(normalizeLocKey(o.locality || 'Sin localidad'))) return false;
@@ -9290,7 +9436,7 @@ function totalsPage() {
   const isViajante = user?.role === 'Viajante';
 
   const inTotalsOrders = (db.sales_orders || [])
-    .filter(o => o.status !== 'cancelado' && o.status !== 'anulado' && o.status !== 'borrador' && !!o.in_totals)
+    .filter(o => o.status !== 'cancelado' && o.status !== 'anulado' && o.status !== 'borrador' && !!o.in_totals && !isExcludedFromTotalsRepartoOrder(o))
     .filter(o => !isViajante || isOwnSellerRecord(o.seller_id, o.seller_name))
     .filter(o => isViajante || totalsFilter.seller === 'all' || matchesSellerName(o.seller_name, totalsFilter.seller));
   const locGroups = new Map();
@@ -11852,6 +11998,7 @@ function buildCuentasCorrientesAccounts() {
 
   for (const o of (db.sales_orders || [])) {
     if (o.status === 'cancelado' || o.status === 'anulado' || o.status === 'borrador') continue;
+    if (isOwnerOnlyOrder(o) && user?.role !== 'Dueño') continue;
     if (o.payment_status !== 'cuenta_corriente') continue;
     if (isViajante && !isOwnSellerRecord(o.seller_id, o.seller_name)) continue;
     const acc = getOrCreateAccount(o.client_id, o.client_name, o.locality, o.seller_name);
