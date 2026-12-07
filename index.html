@@ -3552,6 +3552,7 @@ async function loadRemote() {
     sales_orders: rawOrders,
     visits: (d.visits || (testMode ? seed.visits : [])).filter(v => v.reason !== '__DELETED__' && isNotDeleted(v.id)),
     tours: (d.tours || (testMode ? seed.tours : [])).filter(t => t.notes !== '__DELETED__' && isNotDeleted(t.id)),
+    repartos: (d.repartos || []).filter(r => !r.deleted && isNotDeleted(r.id)),
     rendicion_expenses: (d.rendicion_expenses || []).filter(e => !e.deleted && isNotDeleted(e.id))
   };
   db.routes = [...new Set([
@@ -6736,10 +6737,11 @@ function saveModalClient(editId) {
 // SECCIÓN REPARTO (ORDENADO Y SEPARADO POR VENDEDOR + CASILLA DE OPCIONES DE PAGO CON MITAD Y MITAD)
 // ============================================================================
 let repartoFilter = {
+  repartoId: '',
   search: '',
   locality: 'all',
   seller: 'all',
-  onlyPending: true
+  onlyPending: false
 };
 let repartoOpenPayOrderId = null;
 let repartoOpenSplitOrderId = null;
@@ -7003,16 +7005,141 @@ function submitRepartoEditOrder() {
   }, true);
 }
 
+function openRepartoExpenseModal(preselectRepartoId = '') {
+  const repartosList = (db.repartos || []).filter(r => !r.deleted);
+  if (!repartosList.length) {
+    return toast('Primero un Dueño debe armar un Reparto para poder cargar gastos asociados');
+  }
+  const todayIso = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const defRepId = (preselectRepartoId && repartosList.some(r => r.id === preselectRepartoId))
+    ? preselectRepartoId
+    : (repartoFilter.repartoId && repartosList.some(r => r.id === repartoFilter.repartoId) ? repartoFilter.repartoId : repartosList[0].id);
+  const defRep = repartosList.find(r => r.id === defRepId);
+  const defZone = (defRep?.zones || []).join(' - ');
+
+  $('modal-root').innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="text-align:left;max-width:480px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+          <h2 style="margin:0;color:#92400e">💸 Cargar Gasto de Reparto</h2>
+          <button type="button" class="btn" onclick="closeModal()">✕</button>
+        </div>
+        <p class="muted" style="margin:0 0 12px">Elegí el reparto creado por el Dueño y completá los <b>4 campos obligatorios</b>. El monto se restará automáticamente del total a cobrar de ese reparto.</p>
+
+        <label style="margin:0 0 8px">Reparto *
+          <select id="exp-reparto-id" onchange="const rp=(db.repartos||[]).find(x=>x.id===this.value);if(rp&&$('exp-zone')&&!$('exp-zone').value)$('exp-zone').value=(rp.zones||[]).join(' - ')" style="font-weight:800">
+            ${repartosList.map(r => `<option value="${escapeHtml(r.id)}" ${r.id === defRepId ? 'selected' : ''}>${escapeHtml(r.name)}${r.status === 'finalizado' ? ' (Finalizado)' : ''}</option>`).join('')}
+          </select>
+        </label>
+        <label style="margin:0 0 8px">1. Zona a la que viajó *
+          <input id="exp-zone" value="${escapeHtml(defZone)}" placeholder="Ej. Oberá / Eldorado / Posadas / San Vicente..." required>
+        </label>
+        <label style="margin:0 0 8px">2. Fecha en que viajó *
+          <input id="exp-date" type="date" value="${todayIso}" required>
+        </label>
+        <label style="margin:0 0 8px">3. Cuánto gastó ($ ARS) *
+          <input id="exp-amount" type="number" inputmode="decimal" min="1" step="0.01" placeholder="Ej. 35000" required style="font-size:17px;font-weight:800">
+        </label>
+        <label style="margin:0 0 12px">4. En qué gastó esa cantidad de plata *
+          <textarea id="exp-desc" rows="3" placeholder="Ej. Combustible $25.000 + almuerzo $10.000 / peaje / hotel..." required style="width:100%;padding:8px;border:1.5px solid #cbd5e1;border-radius:6px"></textarea>
+        </label>
+
+        <div class="actions">
+          <button type="button" class="btn primary big-btn" style="flex:1;background:#b45309!important;border-color:#92400e!important" onclick="submitRepartoExpense()">✓ Guardar Gasto</button>
+          <button type="button" class="btn big-btn" onclick="closeModal()">Cancelar</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function submitRepartoExpense() {
+  const reparto_id = String($('exp-reparto-id')?.value || '').trim();
+  const zone = String($('exp-zone')?.value || '').trim();
+  const travel_date = String($('exp-date')?.value || '').trim();
+  const amount = Math.round((Number($('exp-amount')?.value) || 0) * 100) / 100;
+  const description = String($('exp-desc')?.value || '').trim();
+  if (!reparto_id) return toast('Obligatorio: seleccioná a qué reparto corresponde el gasto');
+  if (!zone) return toast('Obligatorio: completá la zona a la que viajaste');
+  if (!travel_date) return toast('Obligatorio: completá la fecha en que viajaste');
+  if (!(amount > 0)) return toast('Obligatorio: ingresá cuánto gastaste (mayor a $0)');
+  if (description.length < 2) return toast('Obligatorio: explicá en qué gastaste esa plata');
+
+  command('rendicion_expense_add', { reparto_id, zone, travel_date, amount, description }, () => {
+    repartoFilter.repartoId = reparto_id;
+    closeModal();
+    toast(`💸 Gasto guardado y restado del reparto: −${cash(amount)}`);
+    repartoPage();
+  }, true);
+}
+
+function deleteRepartoExpense(id) {
+  if (!id) return;
+  if (window.confirm && !window.confirm('¿Seguro que querés borrar este gasto del reparto?')) return;
+  command('rendicion_expense_delete', { id }, () => {
+    toast('Gasto borrado');
+    repartoPage();
+  }, true);
+}
+
+function toggleRepartoStatus(repartoId, nextStatus) {
+  if (user?.role !== 'Dueño') return toast('Solo el Dueño puede cambiar el estado del reparto');
+  command('reparto_update', { id: repartoId, status: nextStatus }, () => {
+    toast(nextStatus === 'finalizado' ? 'Reparto marcado como Finalizado' : 'Reparto reabierto (Activo)');
+    repartoPage();
+  }, true);
+}
+
+function deleteRepartoConfirm(repartoId, repartoName) {
+  if (user?.role !== 'Dueño') return toast('Solo el Dueño puede borrar un reparto');
+  if (window.confirm && !window.confirm(`¿Seguro que querés borrar el reparto "${repartoName}"? (Los pedidos de los clientes NO se borran.)`)) return;
+  command('reparto_delete', { id: repartoId }, () => {
+    if (repartoFilter.repartoId === repartoId) repartoFilter.repartoId = '';
+    toast(`Reparto "${repartoName}" borrado`);
+    repartoPage();
+  }, true);
+}
+
 function repartoPage(onlyBody = false) {
   if (!checkAccess('reparto')) return;
 
+  const isOwner = user?.role === 'Dueño';
   const isRepartidorOnly = user?.role === 'Repartidor' || user?.role === 'Soplador';
-  const allOrders = (db.sales_orders || [])
-    .filter(o => o.status !== 'cancelado' && o.status !== 'anulado' && o.status !== 'borrador')
-    .filter(o => !isExcludedFromTotalsRepartoOrder(o))
-    .filter(o => (isRepartidorOnly || repartoFilter.onlyPending) ? (o.payment_status !== 'pagado' && o.payment_status !== 'cuenta_corriente') : true)
-    .slice()
-    .sort((a, b) => (a.client_name || '').localeCompare(b.client_name || '', 'es'));
+  const repartosList = (db.repartos || []).filter(r => !r.deleted);
+
+  if (repartosList.length) {
+    if (!repartoFilter.repartoId || !repartosList.some(r => r.id === repartoFilter.repartoId)) {
+      const firstActive = repartosList.find(r => r.status !== 'finalizado') || repartosList[0];
+      repartoFilter.repartoId = firstActive.id;
+    }
+  } else {
+    repartoFilter.repartoId = '';
+  }
+
+  const activeReparto = repartosList.find(r => r.id === repartoFilter.repartoId) || null;
+  const activeOrderIdSet = new Set((activeReparto?.order_ids || []).map(String));
+
+  const repartoAllOrders = activeReparto
+    ? (db.sales_orders || [])
+        .filter(o => o.status !== 'cancelado' && o.status !== 'anulado' && o.status !== 'borrador')
+        .filter(o => !isExcludedFromTotalsRepartoOrder(o))
+        .filter(o => activeOrderIdSet.has(String(o.id)))
+        .slice()
+        .sort((a, b) => (a.client_name || '').localeCompare(b.client_name || '', 'es'))
+    : [];
+
+  const allOrders = repartoAllOrders
+    .filter(o => repartoFilter.onlyPending ? (o.payment_status !== 'pagado' && o.payment_status !== 'cuenta_corriente') : true);
+
+  // Totales financieros del reparto activo y gastos asociados
+  const totalACobrarReparto = Math.round(repartoAllOrders.reduce((s, o) => s + (Number(o.total_amount) || 0), 0) * 100) / 100;
+  const totalCobradoReparto = Math.round(repartoAllOrders.filter(o => o.payment_status === 'pagado').reduce((s, o) => s + (Number(o.total_amount) || 0), 0) * 100) / 100;
+  const totalPendienteReparto = Math.round(repartoAllOrders.filter(o => o.payment_status !== 'pagado').reduce((s, o) => s + (Number(o.total_amount) || 0), 0) * 100) / 100;
+  const repartoExpenses = activeReparto
+    ? (db.rendicion_expenses || []).filter(ex => !ex.deleted && ex.reparto_id === activeReparto.id)
+    : [];
+  const totalGastosReparto = Math.round(repartoExpenses.reduce((s, ex) => s + (Number(ex.amount) || 0), 0) * 100) / 100;
+  const netoACobrarReparto = Math.round((totalACobrarReparto - totalGastosReparto) * 100) / 100;
 
   const localities = dedupeLocalities(allOrders.map(o => o.locality));
   const q = String(repartoFilter.search || '').trim().toLocaleLowerCase('es-AR');
@@ -7050,36 +7177,138 @@ function repartoPage(onlyBody = false) {
 
   const html = `
     <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
         <div>
-          <h2 style="margin:0">Pedidos Pendientes para Reparto (<span id="reparto-count-badge">${filtered.length}</span>) · Separados por Vendedor</h2>
-          <p class="muted" style="margin:2px 0 0">Tocá la casilla <b>"Opciones de pago"</b> de cada cliente para elegir <b>Efectivo</b>, <b>Transferencia</b>, <b>Cheque</b> o <b>Mitad y mitad</b> (con cálculo automático), guardar ubicación GPS, subir foto del local y anotar info de la entrega.</p>
+          <h2 style="margin:0">🚚 Repartos Armados (${repartosList.length})</h2>
+          <p class="muted" style="margin:2px 0 0">Acá solo aparecen los repartos creados por el Dueño desde <b>Pedidos y precios → "Armar Reparto"</b>. Los <b>Gastos</b> cargados en un reparto se restan automáticamente del total a cobrar.</p>
         </div>
         <div class="actions">
-          ${!isRepartidorOnly ? `
-            <button class="btn ${repartoFilter.onlyPending ? 'primary' : ''}" onclick="repartoFilter.onlyPending=!repartoFilter.onlyPending;repartoPage()">
-              ${repartoFilter.onlyPending ? 'Mostrando solo pendientes' : 'Mostrando todos'}
+          <button type="button" class="btn primary" style="background:#b45309!important;border-color:#92400e!important" ${!repartosList.length ? 'disabled style="opacity:.45;background:#b45309!important"' : ''} onclick="openRepartoExpenseModal('${escapeHtml(activeReparto?.id || '')}')">
+            💸 Gastos
+          </button>
+          ${isOwner ? `
+            <button type="button" class="btn primary" style="background:#276749!important;border-color:#22543d!important" onclick="openArmarRepartoModal()">
+              🚚 + Armar Reparto
             </button>
           ` : ''}
           <button class="btn" onclick="refreshData()">Actualizar</button>
         </div>
       </div>
 
-      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr))">
-        <input id="reparto-search-inp" placeholder="Buscar cliente o localidad..." value="${escapeHtml(repartoFilter.search)}" oninput="repartoFilter.search=this.value;repartoPage(true)">
-        <select onchange="repartoFilter.seller=this.value;repartoPage()">
-          <option value="all" ${repartoFilter.seller === 'all' ? 'selected' : ''}>Todos los vendedores</option>
-          ${SELLERS.map(s => `<option value="${s}" ${repartoFilter.seller === s ? 'selected' : ''}>${s}</option>`).join('')}
-        </select>
-        <select onchange="repartoFilter.locality=this.value;repartoPage()">
-          <option value="all">Todas las localidades (${localities.length})</option>
-          ${localities.map(l => `<option value="${escapeHtml(l)}" ${repartoFilter.locality === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
-        </select>
-      </div>
+      ${repartosList.length ? `
+        <div style="display:flex;flex-wrap:wrap;gap:7px;margin-bottom:10px">
+          ${repartosList.map(r => {
+            const isSel = activeReparto && activeReparto.id === r.id;
+            const rCount = (r.order_ids || []).length;
+            const rExpSum = (db.rendicion_expenses || []).filter(ex => !ex.deleted && ex.reparto_id === r.id).reduce((s, ex) => s + (Number(ex.amount) || 0), 0);
+            const safeId = JSON.stringify(r.id).replace(/"/g, '&quot;');
+            return `
+              <button type="button" class="btn ${isSel ? 'primary' : ''}" style="padding:8px 12px;text-align:left;display:flex;flex-direction:column;gap:2px;${isSel ? 'background:#27303f!important;border-color:#992626!important;color:#fff!important' : 'background:#fff;border:1.5px solid #94a3b8'}" onclick="repartoFilter.repartoId=${safeId};repartoPage()">
+                <div style="display:flex;align-items:center;gap:6px">
+                  <b style="font-size:13.5px">${isSel ? '✓ ' : ''}${escapeHtml(r.name)}</b>
+                  <span class="pill ${r.status === 'finalizado' ? 'confirmado' : 'entregado'}" style="font-size:10px;padding:1px 6px">${r.status === 'finalizado' ? 'Finalizado' : 'Activo'}</span>
+                </div>
+                <small style="font-size:11px;opacity:.88">${rCount} cliente${rCount === 1 ? '' : 's'}${(r.zones || []).length ? ' · ' + escapeHtml((r.zones || []).join(', ')) : ''}${rExpSum > 0 ? ' · Gastos: ' + cash(rExpSum) : ''}</small>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      ` : `
+        <div style="padding:18px;background:#f8fafc;border:2px dashed #94a3b8;border-radius:10px;text-align:center">
+          <div style="font-size:15px;font-weight:800;color:#1e293b">Todavía no hay ningún reparto armado</div>
+          <p class="muted" style="margin:6px 0 ${isOwner ? '12px' : '0'}">Para que aparezcan clientes acá, un <b>Dueño</b> debe ir a <b>Pedidos y precios</b> y tocar <b>"🚚 Armar Reparto"</b> eligiendo las zonas y el nombre del reparto.</p>
+          ${isOwner ? `<button type="button" class="btn primary big-btn" style="background:#276749!important;border-color:#22543d!important" onclick="openArmarRepartoModal()">🚚 Armar primer Reparto ahora</button>` : ''}
+        </div>
+      `}
     </div>
 
+    ${activeReparto ? `
+      <div class="card" style="border:2px solid #276749;background:#f0fdf4">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+          <div>
+            <span class="pill ${activeReparto.status === 'finalizado' ? 'confirmado' : 'entregado'}" style="margin-right:6px">${activeReparto.status === 'finalizado' ? 'FINALIZADO' : 'REPARTO ACTIVO'}</span>
+            <b style="font-size:17px;color:#14532d">${escapeHtml(activeReparto.name)}</b>
+            <span class="muted" style="margin-left:6px;font-size:12px">(${repartoAllOrders.length} cliente${repartoAllOrders.length === 1 ? '' : 's'} · Mostrando <span id="reparto-count-badge">${filtered.length}</span>)</span>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn ${repartoFilter.onlyPending ? 'primary' : ''}" style="padding:5px 9px;font-size:12px" onclick="repartoFilter.onlyPending=!repartoFilter.onlyPending;repartoPage()">
+              ${repartoFilter.onlyPending ? 'Solo pendientes de cobro' : 'Mostrando todos del reparto'}
+            </button>
+            <button type="button" class="btn primary" style="padding:5px 10px;font-size:12px;background:#b45309!important;border-color:#92400e!important" onclick="openRepartoExpenseModal('${escapeHtml(activeReparto.id)}')">
+              💸 Cargar Gasto a este reparto
+            </button>
+            ${isOwner ? `
+              <button type="button" class="btn" style="padding:5px 9px;font-size:12px" onclick="openArmarRepartoModal('${escapeHtml(activeReparto.id)}')">✎ Editar clientes</button>
+              <button type="button" class="btn" style="padding:5px 9px;font-size:12px" onclick="toggleRepartoStatus('${escapeHtml(activeReparto.id)}','${activeReparto.status === 'finalizado' ? 'activo' : 'finalizado'}')">${activeReparto.status === 'finalizado' ? 'Reabrir' : '✓ Finalizar'}</button>
+              <button type="button" class="btn danger" style="padding:5px 9px;font-size:12px" onclick="deleteRepartoConfirm('${escapeHtml(activeReparto.id)}',${JSON.stringify(activeReparto.name).replace(/"/g, '&quot;')})">🗑️ Borrar</button>
+            ` : ''}
+          </div>
+        </div>
+
+        <div class="grid overview" style="margin:6px 0 8px">
+          <div class="stat">
+            <span class="muted">Total a cobrar en este Reparto (${repartoAllOrders.length} ped.)</span>
+            <strong>${cash(totalACobrarReparto)}</strong>
+            <div class="muted" style="font-size:11px;margin-top:2px">Cobrado: <b style="color:#15803d">${cash(totalCobradoReparto)}</b> · Falta: <b style="color:#dc2626">${cash(totalPendienteReparto)}</b></div>
+          </div>
+          <div class="stat" style="border-top:3px solid #d97706">
+            <span class="muted">− Gastos de este Reparto (${repartoExpenses.length})</span>
+            <strong style="color:#b45309">− ${cash(totalGastosReparto)}</strong>
+          </div>
+          <div class="stat" style="border-top:3px solid #15803d;background:#dcfce7">
+            <span class="muted" style="color:#14532d;font-weight:800">= NETO A COBRAR (Total − Gastos)</span>
+            <strong style="color:#14532d;font-size:22px">${cash(netoACobrarReparto)}</strong>
+          </div>
+        </div>
+
+        <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr))">
+          <input id="reparto-search-inp" placeholder="Buscar cliente o localidad en este reparto..." value="${escapeHtml(repartoFilter.search)}" oninput="repartoFilter.search=this.value;repartoPage(true)">
+          <select onchange="repartoFilter.seller=this.value;repartoPage()">
+            <option value="all" ${repartoFilter.seller === 'all' ? 'selected' : ''}>Todos los vendedores</option>
+            ${SELLERS.map(s => `<option value="${s}" ${repartoFilter.seller === s ? 'selected' : ''}>${s}</option>`).join('')}
+          </select>
+          <select onchange="repartoFilter.locality=this.value;repartoPage()">
+            <option value="all">Todas las localidades (${localities.length})</option>
+            ${localities.map(l => `<option value="${escapeHtml(l)}" ${repartoFilter.locality === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+          </select>
+        </div>
+
+        ${repartoExpenses.length ? `
+          <div style="margin-top:10px;padding:9px 11px;background:#fffbeb;border:1.5px solid #d97706;border-radius:8px">
+            <div style="font-weight:800;font-size:12.5px;color:#92400e;margin-bottom:6px">💸 Gastos cargados en "${escapeHtml(activeReparto.name)}" (Total restado: −${cash(totalGastosReparto)}):</div>
+            <div class="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Fecha</th>
+                    <th>Zona</th>
+                    <th>En qué gastó</th>
+                    <th>Cargó</th>
+                    <th>Monto</th>
+                    <th>Acción</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${repartoExpenses.map(ex => `
+                    <tr>
+                      <td><b>${escapeHtml(String(ex.travel_date || '').split('-').reverse().join('/'))}</b></td>
+                      <td>${escapeHtml(ex.zone || '')}</td>
+                      <td>${escapeHtml(ex.description || '')}</td>
+                      <td>${escapeHtml(ex.seller_name || '')}</td>
+                      <td><b style="color:#b45309">− ${cash(ex.amount)}</b></td>
+                      <td><button type="button" class="btn danger" style="padding:3px 7px;font-size:11px" onclick="deleteRepartoExpense('${escapeHtml(ex.id)}')">Borrar</button></td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ` : ''}
+      </div>
+    ` : ''}
+
     <div id="reparto-results-body">
-    ${activeSellerGroups.length ? activeSellerGroups.map(grp => `
+    ${activeReparto ? (activeSellerGroups.length ? activeSellerGroups.map(grp => `
       <div class="card" style="margin:16px 0;border:2px solid #992626;padding:0;overflow:hidden">
         <div style="background:#27303f;color:#f1f5f9;padding:9px 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;border-bottom:2px solid #992626">
           <div>
@@ -7303,7 +7532,7 @@ function repartoPage(onlyBody = false) {
           </table>
         </div>
       </div>
-    `).join('') : `<div class="card"><p class="muted" style="margin:0">No hay pedidos pendientes de reparto con ese filtro.</p></div>`}
+    `).join('') : `<div class="card"><p class="muted" style="margin:0">No hay pedidos con ese filtro dentro de este reparto.</p></div>`) : ''}
     </div>
   `;
   if (onlyBody && updateContainersFromHtml(['reparto-results-body', 'reparto-count-badge'], html)) return;
@@ -8590,6 +8819,11 @@ function renderCommercialOrdersTab() {
             : 'Acá ves únicamente los pedidos pendientes. Al marcarlos Pagado o Cuenta Corriente pasan directo al Historial.'}</p>
         </div>
         <div class="actions">
+          ${user?.role === 'Dueño' ? `
+            <button type="button" class="btn primary" style="background:#276749!important;border-color:#22543d!important" onclick="openArmarRepartoModal()">
+              🚚 Armar Reparto
+            </button>
+          ` : ''}
           ${viewTab === 'pendientes' ? (() => {
             const passableAll = filtered.filter(o => !isExcludedFromTotalsRepartoOrder(o) && !o.in_totals);
             return passableAll.length ? `
@@ -8936,6 +9170,227 @@ function saveManualOrderAmount(orderId) {
     closeModal();
     toast(val > 0 ? `✓ Monto a cobrar guardado: ${cash(val)}` : 'Monto dejado en $0 (A definir)');
     go(page);
+  }, true);
+}
+
+// ============================================================================
+// ARMAR REPARTO (SOLO DUEÑO): ELEGIR ZONAS, DESTILDAR CLIENTES Y DARLE NOMBRE
+// ============================================================================
+let armarRepartoDraft = null;
+
+function getEligibleOrdersForArmarReparto(editingReparto = null) {
+  const existingSet = new Set((editingReparto?.order_ids || []).map(String));
+  return (db.sales_orders || [])
+    .filter(o => o.status !== 'borrador' && o.status !== 'cancelado' && o.status !== 'anulado')
+    .filter(o => !isExcludedFromTotalsRepartoOrder(o))
+    .filter(o => (o.payment_status !== 'pagado' && o.payment_status !== 'cuenta_corriente') || existingSet.has(String(o.id)))
+    .slice()
+    .sort((a, b) => (a.client_name || '').localeCompare(b.client_name || '', 'es'));
+}
+
+function openArmarRepartoModal(editingRepartoId = null) {
+  if (user?.role !== 'Dueño') return toast('Solo el Dueño puede armar o editar repartos');
+  const editingReparto = editingRepartoId ? (db.repartos || []).find(r => r.id === editingRepartoId) : null;
+  const eligible = getEligibleOrdersForArmarReparto(editingReparto);
+
+  const selectedZoneKeys = new Set();
+  const excludedOrderIds = new Set();
+
+  if (editingReparto) {
+    for (const z of (editingReparto.zones || [])) {
+      const k = normalizeLocKey(z);
+      if (k) selectedZoneKeys.add(k);
+    }
+    const existingSet = new Set((editingReparto.order_ids || []).map(String));
+    for (const o of eligible) {
+      const lk = normalizeLocKey(o.locality || 'Sin localidad');
+      if (existingSet.has(String(o.id))) selectedZoneKeys.add(lk);
+    }
+    for (const o of eligible) {
+      const lk = normalizeLocKey(o.locality || 'Sin localidad');
+      if (selectedZoneKeys.has(lk) && !existingSet.has(String(o.id))) {
+        excludedOrderIds.add(String(o.id));
+      }
+    }
+  }
+
+  armarRepartoDraft = {
+    editingId: editingReparto?.id || null,
+    name: editingReparto?.name || '',
+    selectedZoneKeys,
+    excludedOrderIds
+  };
+  renderArmarRepartoModal();
+}
+
+function toggleArmarRepartoZone(locKey) {
+  if (!armarRepartoDraft) return;
+  if (armarRepartoDraft.selectedZoneKeys.has(locKey)) {
+    armarRepartoDraft.selectedZoneKeys.delete(locKey);
+  } else {
+    armarRepartoDraft.selectedZoneKeys.add(locKey);
+    // Al tildar una zona nueva, asegurarse de que todos los clientes de esa zona entren marcados con tick
+    const editingReparto = armarRepartoDraft.editingId ? (db.repartos || []).find(r => r.id === armarRepartoDraft.editingId) : null;
+    for (const o of getEligibleOrdersForArmarReparto(editingReparto)) {
+      if (normalizeLocKey(o.locality || 'Sin localidad') === locKey) {
+        armarRepartoDraft.excludedOrderIds.delete(String(o.id));
+      }
+    }
+  }
+  renderArmarRepartoModal();
+}
+
+function toggleArmarRepartoOrder(orderId) {
+  if (!armarRepartoDraft) return;
+  const idStr = String(orderId);
+  if (armarRepartoDraft.excludedOrderIds.has(idStr)) {
+    armarRepartoDraft.excludedOrderIds.delete(idStr);
+  } else {
+    armarRepartoDraft.excludedOrderIds.add(idStr);
+  }
+  renderArmarRepartoModal();
+}
+
+function renderArmarRepartoModal() {
+  if (!armarRepartoDraft) return;
+  const st = armarRepartoDraft;
+  const editingReparto = st.editingId ? (db.repartos || []).find(r => r.id === st.editingId) : null;
+  const eligible = getEligibleOrdersForArmarReparto(editingReparto);
+
+  const locMap = new Map();
+  for (const o of eligible) {
+    const nice = formatLocalityDisplay(o.locality || 'Sin localidad');
+    const key = normalizeLocKey(nice);
+    if (!locMap.has(key)) locMap.set(key, { key, label: nice, orders: [] });
+    else if (/[áéíóúüñÁÉÍÓÚÜÑ]/.test(nice) && !/[áéíóúüñÁÉÍÓÚÜÑ]/.test(locMap.get(key).label)) locMap.get(key).label = nice;
+    locMap.get(key).orders.push(o);
+  }
+  const allZones = Array.from(locMap.values()).sort((a, b) => a.label.localeCompare(b.label, 'es'));
+
+  const zoneOrders = eligible.filter(o => st.selectedZoneKeys.has(normalizeLocKey(o.locality || 'Sin localidad')));
+  const checkedOrders = zoneOrders.filter(o => !st.excludedOrderIds.has(String(o.id)));
+  const totalBultos = checkedOrders.reduce((s, o) => s + (o.lines || []).reduce((a, l) => a + (Number(l.qty) || 0), 0), 0);
+  const totalAmount = Math.round(checkedOrders.reduce((s, o) => s + (Number(o.total_amount) || 0), 0) * 100) / 100;
+
+  $('modal-root').innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this){armarRepartoDraft=null;closeModal()}">
+      <div class="modal-box" style="text-align:left;max-width:780px;max-height:92vh;overflow-y:auto">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+          <div>
+            <h2 style="margin:0;color:#14532d">🚚 ${st.editingId ? 'Editar Reparto' : 'Armar Reparto (Solo Dueño)'}</h2>
+            <p class="muted" style="margin:2px 0 0">Elegí las zonas, revisá los clientes tildados (destildá los que no entren en este reparto) y ponele un nombre al reparto.</p>
+          </div>
+          <button type="button" class="btn" onclick="armarRepartoDraft=null;closeModal()">✕ Cerrar</button>
+        </div>
+
+        <div class="notice" style="margin:0 0 10px;border-color:#276749;background:#f0fdf4">
+          <label style="margin:0;font-weight:800;color:#14532d">1. Nombre de este Reparto *
+            <input id="ar-reparto-name" placeholder="Ej. Reparto Posadas / Oberá - Martes" value="${escapeHtml(st.name)}" oninput="armarRepartoDraft.name=this.value" style="margin-top:4px;font-weight:800;background:#fff">
+          </label>
+        </div>
+
+        <div class="notice" style="margin:0 0 10px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+            <b style="font-size:13px">2. Seleccioná las zonas (${allZones.length} zonas con pedidos pendientes):</b>
+            ${st.selectedZoneKeys.size ? `<span class="pill entregado">${st.selectedZoneKeys.size} zona${st.selectedZoneKeys.size === 1 ? '' : 's'} seleccionada${st.selectedZoneKeys.size === 1 ? '' : 's'}</span>` : ''}
+          </div>
+          ${allZones.length ? `
+            <div style="display:flex;flex-wrap:wrap;gap:6px">
+              ${allZones.map(z => {
+                const isSel = st.selectedZoneKeys.has(z.key);
+                const safeK = JSON.stringify(z.key).replace(/"/g, '&quot;');
+                return `
+                  <label style="margin:0;display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:999px;cursor:pointer;font-size:12.5px;font-weight:700;border:1.5px solid ${isSel ? '#276749' : '#cbd5e1'};background:${isSel ? '#dcebe1' : '#fff'};color:${isSel ? '#14532d' : '#1e293b'}">
+                    <input type="checkbox" ${isSel ? 'checked' : ''} onchange="toggleArmarRepartoZone(${safeK})" style="width:17px;height:17px;margin:0;accent-color:#276749">
+                    <span>${escapeHtml(z.label)}</span>
+                    <span style="font-size:11px;opacity:.85">(${z.orders.length})</span>
+                  </label>
+                `;
+              }).join('')}
+            </div>
+          ` : `<div class="muted">No hay pedidos pendientes disponibles para armar reparto.</div>`}
+        </div>
+
+        <div class="notice" style="margin:0 0 10px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+            <b style="font-size:13px">3. Clientes de las zonas elegidas (${checkedOrders.length} de ${zoneOrders.length} marcados ✓):</b>
+            <span class="muted" style="font-size:11.5px">Todos vienen tildados · destildá si alguno no entra en este reparto</span>
+          </div>
+          ${zoneOrders.length ? `
+            <div style="max-height:280px;overflow-y:auto;display:grid;gap:6px;padding-right:4px">
+              ${zoneOrders.map(o => {
+                const isChecked = !st.excludedOrderIds.has(String(o.id));
+                const pkgs = (o.lines || []).reduce((s, l) => s + (Number(l.qty) || 0), 0);
+                const sTag = sellerInitialTag(o.seller_name);
+                const safeId = JSON.stringify(String(o.id)).replace(/"/g, '&quot;');
+                return `
+                  <label style="margin:0;display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;cursor:pointer;border:1.5px solid ${isChecked ? '#276749' : '#cbd5e1'};background:${isChecked ? '#f0fdf4' : '#f8fafc'};opacity:${isChecked ? '1' : '.62'}">
+                    <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="toggleArmarRepartoOrder(${safeId})" style="width:20px;height:20px;margin:0;accent-color:#276749;flex-shrink:0">
+                    <div style="flex:1;min-width:0">
+                      <div style="font-weight:800;font-size:13.5px;color:#0f172a">
+                        ${escapeHtml(o.client_name)} <span class="muted" style="font-weight:700">${escapeHtml(sTag)}</span>
+                        <span class="pill" style="font-size:10.5px;margin-left:4px">${escapeHtml(formatLocalityDisplay(o.locality || 'S/L'))}</span>
+                      </div>
+                      <div class="muted" style="font-size:11.5px">Pedido #${o.order_number || ''} · ${n(pkgs)} bulto${pkgs === 1 ? '' : 's'} · Vendedor: ${escapeHtml(o.seller_name || '—')}</div>
+                    </div>
+                    <div style="text-align:right;font-weight:900;font-size:13.5px;color:${isChecked ? '#15803d' : '#64748b'};white-space:nowrap">
+                      ${cash(o.total_amount)}
+                    </div>
+                  </label>
+                `;
+              }).join('')}
+            </div>
+          ` : `<div class="muted" style="padding:12px;text-align:center">Tildá arriba una o más zonas para ver y confirmar sus clientes.</div>`}
+        </div>
+
+        <div style="padding:10px 12px;background:#dcebe1;border:1.5px solid #276749;border-radius:8px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+          <div style="font-size:13px;color:#14532d">
+            <b>Resumen del reparto:</b> <b>${checkedOrders.length}</b> cliente${checkedOrders.length === 1 ? '' : 's'} · <b>${n(totalBultos)}</b> bultos
+          </div>
+          <div style="font-size:16px;font-weight:900;color:#14532d">
+            Total a cobrar: ${cash(totalAmount)}
+          </div>
+        </div>
+
+        <div class="actions">
+          <button type="button" class="btn primary big-btn" style="flex:1;background:#276749!important;border-color:#22543d!important" ${!checkedOrders.length ? 'disabled style="flex:1;opacity:.5"' : ''} onclick="submitArmarReparto()">
+            ✓ ${st.editingId ? 'Guardar cambios del Reparto' : 'Crear Reparto'} (${checkedOrders.length} pedidos)
+          </button>
+          <button type="button" class="btn big-btn" onclick="armarRepartoDraft=null;closeModal()">Cancelar</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function submitArmarReparto() {
+  if (!armarRepartoDraft) return;
+  const st = armarRepartoDraft;
+  const name = String($('ar-reparto-name')?.value ?? st.name ?? '').trim();
+  if (name.length < 2) return toast('Ponele un nombre al reparto antes de guardar');
+
+  const editingReparto = st.editingId ? (db.repartos || []).find(r => r.id === st.editingId) : null;
+  const eligible = getEligibleOrdersForArmarReparto(editingReparto);
+  const checkedOrders = eligible
+    .filter(o => st.selectedZoneKeys.has(normalizeLocKey(o.locality || 'Sin localidad')))
+    .filter(o => !st.excludedOrderIds.has(String(o.id)));
+  if (!checkedOrders.length) return toast('Dejá tildado al menos un cliente para este reparto');
+
+  const zonesLabels = dedupeLocalities(checkedOrders.map(o => o.locality));
+  const payload = {
+    id: st.editingId || undefined,
+    name,
+    zones: zonesLabels,
+    order_ids: checkedOrders.map(o => o.id)
+  };
+  const action = st.editingId ? 'reparto_update' : 'reparto_create';
+  command(action, payload, (res) => {
+    const newId = res?.id || st.editingId || '';
+    armarRepartoDraft = null;
+    closeModal();
+    if (newId && typeof repartoFilter !== 'undefined') repartoFilter.repartoId = newId;
+    toast(`🚚 Reparto "${name}" guardado con ${checkedOrders.length} cliente(s)`);
+    go('reparto');
   }, true);
 }
 
@@ -13720,9 +14175,6 @@ function rendicionPage() {
           </p>
         </div>
         <div class="actions">
-          <button type="button" class="btn primary" style="background:#b45309!important;border-color:#92400e!important" onclick="openRendicionExpenseModal()">
-            💸 Gastos
-          </button>
           <button type="button" class="btn primary" style="background:#276749!important;border-color:#22543d!important" onclick="shareRendicion(${isViajanteRole ? JSON.stringify(user.name).replace(/"/g, '&quot;') : 'null'})">
             📲 ${isViajanteRole ? 'Compartir mi Rendición' : 'Compartir Rendición'}
           </button>
@@ -13764,13 +14216,12 @@ function rendicionPage() {
         <strong style="color:#15803d;font-size:22px">${cash(grandComm)}</strong>
       </div>
       <div class="stat">
-        <span class="muted">Comisión NEA / Altamira (10% · 7%) / Walker (5%)</span>
+        <span class="muted">Comisión NEA / Altamira (10% Pres. · 7% Tel.)</span>
         <strong style="color:#2b6cb0">${cash(grandOtherComm)}</strong>
-        <div class="muted" style="font-size:11px;margin-top:2px">Walker 5%: <b style="color:#7c3aed">${cash(grandWalkerComm)}</b></div>
       </div>
-      <div class="stat" style="border-top:3px solid #d97706">
-        <span class="muted">Gastos cargados (${weekExpenses.length})</span>
-        <strong style="color:#b45309">${cash(grandExpenses)}</strong>
+      <div class="stat">
+        <span class="muted">Comisión Walker (5%)</span>
+        <strong style="color:#7c3aed">${cash(grandWalkerComm)}</strong>
       </div>
     </div>
 
@@ -13883,39 +14334,6 @@ function rendicionPage() {
               `}
             </tbody>
           </table>
-        </div>
-
-        <div style="padding:10px 12px;background:#fffbeb;border-top:1.5px solid #f59e0b">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
-            <b style="font-size:13px;color:#92400e">💸 Gastos de viaje de ${escapeHtml(g.sellerName)} (${g.expenses.length} · Total: ${cash(g.totalExpenses)})</b>
-            <button type="button" class="btn primary" style="padding:4px 9px;font-size:11.5px;background:#b45309!important;border-color:#92400e!important" onclick="openRendicionExpenseModal(${JSON.stringify(g.sellerName).replace(/"/g, '&quot;')})">+ Cargar Gasto</button>
-          </div>
-          ${g.expenses.length ? `
-            <div class="scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Fecha viaje</th>
-                    <th>Zona a la que viajó</th>
-                    <th>En qué gastó</th>
-                    <th>Monto</th>
-                    <th>Acción</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${g.expenses.map(ex => `
-                    <tr>
-                      <td><b>${escapeHtml(String(ex.travel_date || '').split('-').reverse().join('/'))}</b></td>
-                      <td>${escapeHtml(ex.zone || '')}</td>
-                      <td>${escapeHtml(ex.description || '')}</td>
-                      <td><b style="color:#b45309">${cash(ex.amount)}</b></td>
-                      <td><button type="button" class="btn danger" style="padding:3px 7px;font-size:11px" onclick="deleteRendicionExpense('${escapeHtml(ex.id)}')">Borrar</button></td>
-                    </tr>
-                  `).join('')}
-                </tbody>
-              </table>
-            </div>
-          ` : `<div class="muted" style="font-size:12px">No hay gastos cargados esta semana. Tocá <b>"+ Cargar Gasto"</b> para registrar.</div>`}
         </div>
       </div>
     `).join('') : `
