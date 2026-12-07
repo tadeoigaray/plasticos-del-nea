@@ -7005,44 +7005,156 @@ function submitRepartoEditOrder() {
   }, true);
 }
 
+const EXPENSE_CATEGORIES = [
+  ['Hotel', '🏨 Hotel'],
+  ['Almuerzo', '🍽️ Almuerzo'],
+  ['Cena', '🌙 Cena'],
+  ['Urea', '💧 Urea'],
+  ['Combustible', '⛽ Combustible'],
+  ['Otros', '📝 Otros']
+];
+let expenseModalState = { mode: 'reparto', category: '' };
+
+function selectExpenseCategory(cat) {
+  expenseModalState.category = cat;
+  for (const [k] of EXPENSE_CATEGORIES) {
+    const b = $('exp-cat-btn-' + k);
+    if (b) {
+      b.classList.toggle('primary', k === cat);
+      b.style.background = k === cat ? '#b45309' : '';
+      b.style.borderColor = k === cat ? '#92400e' : '';
+      b.style.color = k === cat ? '#fff' : '';
+    }
+  }
+  const otrosWrap = $('exp-otros-wrap');
+  if (otrosWrap) {
+    otrosWrap.classList.toggle('hidden', cat !== 'Otros');
+    if (cat === 'Otros') setTimeout(() => $('exp-desc')?.focus(), 30);
+  }
+}
+
+function getMobileNamedToursList() {
+  const isViajante = user?.role === 'Viajante';
+  const map = new Map();
+  const addTour = (tourName, vehicleKey, sellerName) => {
+    const tn = String(tourName || '').trim();
+    if (!tn) return;
+    if (isViajante && sellerName && !matchesSellerName(sellerName, user.name)) return;
+    const key = normalizeLocKey(tn) + '||' + normalizeLocKey(sellerName || '');
+    if (!map.has(key)) {
+      map.set(key, { tourName: tn, vehicleKey: vehicleKey || '', sellerName: sellerName || user?.name || '' });
+    }
+  };
+  for (const s of (db.mobile_stock || [])) {
+    if (Number(s.qty) > 0 && s.tour_name) addTour(s.tour_name, s.vehicle_key, s.loaded_by);
+  }
+  for (const o of (db.sales_orders || [])) {
+    if (o.status !== 'cancelado' && o.status !== 'anulado' && o.order_source === 'stock_movil' && o.mobile_tour_name) {
+      addTour(o.mobile_tour_name, o.mobile_vehicle_key, o.seller_name);
+    }
+  }
+  for (const m of (db.mobile_stock_moves || [])) {
+    if (m.tour_name) addTour(m.tour_name, m.vehicle_key, m.loaded_by || m.by);
+  }
+  return Array.from(map.values());
+}
+
 function openRepartoExpenseModal(preselectRepartoId = '') {
   const repartosList = (db.repartos || []).filter(r => !r.deleted);
   if (!repartosList.length) {
     return toast('Primero un Dueño debe armar un Reparto para poder cargar gastos asociados');
   }
-  const todayIso = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const defRepId = (preselectRepartoId && repartosList.some(r => r.id === preselectRepartoId))
     ? preselectRepartoId
     : (repartoFilter.repartoId && repartosList.some(r => r.id === repartoFilter.repartoId) ? repartoFilter.repartoId : repartosList[0].id);
   const defRep = repartosList.find(r => r.id === defRepId);
-  const defZone = (defRep?.zones || []).join(' - ');
+  openSharedExpenseModal({
+    mode: 'reparto',
+    repartosList,
+    defRepId,
+    defZone: (defRep?.zones || []).join(' - ')
+  });
+}
+
+function openMobileTourExpenseModal(preselectTourName = '', preselectVehicleKey = '', preselectSellerName = '') {
+  const toursList = getMobileNamedToursList();
+  if (!toursList.length && !preselectTourName) {
+    return toast('Primero cargá una camioneta con Nombre de Gira para poder cargar gastos de esa gira');
+  }
+  if (preselectTourName && !toursList.some(t => normalizeLocKey(t.tourName) === normalizeLocKey(preselectTourName) && matchesSellerName(t.sellerName, preselectSellerName || user?.name))) {
+    toursList.unshift({ tourName: preselectTourName, vehicleKey: preselectVehicleKey || '', sellerName: preselectSellerName || user?.name || '' });
+  }
+  const defIdx = preselectTourName
+    ? Math.max(0, toursList.findIndex(t => normalizeLocKey(t.tourName) === normalizeLocKey(preselectTourName) && (!preselectSellerName || matchesSellerName(t.sellerName, preselectSellerName))))
+    : 0;
+  openSharedExpenseModal({
+    mode: 'mobile_tour',
+    toursList,
+    defTourIdx: defIdx,
+    defZone: ''
+  });
+}
+
+function openSharedExpenseModal(cfg) {
+  const todayIso = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  expenseModalState = { mode: cfg.mode, category: '', toursList: cfg.toursList || [] };
+  const isMobileMode = cfg.mode === 'mobile_tour';
 
   $('modal-root').innerHTML = `
     <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
-      <div class="modal-box" style="text-align:left;max-width:480px">
+      <div class="modal-box" style="text-align:left;max-width:500px;max-height:92vh;overflow-y:auto">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
-          <h2 style="margin:0;color:#92400e">💸 Cargar Gasto de Reparto</h2>
+          <h2 style="margin:0;color:#92400e">💸 ${isMobileMode ? 'Cargar Gasto de Gira (Stock móvil)' : 'Cargar Gasto de Reparto'}</h2>
           <button type="button" class="btn" onclick="closeModal()">✕</button>
         </div>
-        <p class="muted" style="margin:0 0 12px">Elegí el reparto creado por el Dueño y completá los <b>4 campos obligatorios</b>. El monto se restará automáticamente del total a cobrar de ese reparto.</p>
+        <p class="muted" style="margin:0 0 12px">
+          <b>Todos los campos son obligatorios.</b> ${isMobileMode
+            ? 'El gasto se resta automáticamente del total vendido en esa gira de la camioneta.'
+            : 'El gasto se resta automáticamente del total a cobrar en el reparto seleccionado.'}
+        </p>
 
-        <label style="margin:0 0 8px">Reparto *
-          <select id="exp-reparto-id" onchange="const rp=(db.repartos||[]).find(x=>x.id===this.value);if(rp&&$('exp-zone')&&!$('exp-zone').value)$('exp-zone').value=(rp.zones||[]).join(' - ')" style="font-weight:800">
-            ${repartosList.map(r => `<option value="${escapeHtml(r.id)}" ${r.id === defRepId ? 'selected' : ''}>${escapeHtml(r.name)}${r.status === 'finalizado' ? ' (Finalizado)' : ''}</option>`).join('')}
-          </select>
-        </label>
+        ${isMobileMode ? `
+          <label style="margin:0 0 8px">Gira de camioneta *
+            <select id="exp-mobile-tour-idx" style="font-weight:800">
+              ${(cfg.toursList || []).map((t, i) => `
+                <option value="${i}" ${i === (cfg.defTourIdx || 0) ? 'selected' : ''}>
+                  ${escapeHtml(t.tourName)} · ${escapeHtml(t.sellerName)}${t.vehicleKey ? ' (' + escapeHtml(getVehicleInfo(t.vehicleKey).name) + ')' : ''}
+                </option>
+              `).join('')}
+            </select>
+          </label>
+        ` : `
+          <label style="margin:0 0 8px">Reparto creado por Dueño *
+            <select id="exp-reparto-id" onchange="const rp=(db.repartos||[]).find(x=>x.id===this.value);if(rp&&$('exp-zone')&&!$('exp-zone').value)$('exp-zone').value=(rp.zones||[]).join(' - ')" style="font-weight:800">
+              ${(cfg.repartosList || []).map(r => `<option value="${escapeHtml(r.id)}" ${r.id === cfg.defRepId ? 'selected' : ''}>${escapeHtml(r.name)}${r.status === 'finalizado' ? ' (Finalizado)' : ''}</option>`).join('')}
+            </select>
+          </label>
+        `}
+
         <label style="margin:0 0 8px">1. Zona a la que viajó *
-          <input id="exp-zone" value="${escapeHtml(defZone)}" placeholder="Ej. Oberá / Eldorado / Posadas / San Vicente..." required>
+          <input id="exp-zone" value="${escapeHtml(cfg.defZone || '')}" placeholder="Ej. Oberá / Eldorado / Posadas / San Vicente..." required>
         </label>
         <label style="margin:0 0 8px">2. Fecha en que viajó *
           <input id="exp-date" type="date" value="${todayIso}" required>
         </label>
-        <label style="margin:0 0 8px">3. Cuánto gastó ($ ARS) *
+        <label style="margin:0 0 10px">3. Cuánto gastó ($ ARS) *
           <input id="exp-amount" type="number" inputmode="decimal" min="1" step="0.01" placeholder="Ej. 35000" required style="font-size:17px;font-weight:800">
         </label>
-        <label style="margin:0 0 12px">4. En qué gastó esa cantidad de plata *
-          <textarea id="exp-desc" rows="3" placeholder="Ej. Combustible $25.000 + almuerzo $10.000 / peaje / hotel..." required style="width:100%;padding:8px;border:1.5px solid #cbd5e1;border-radius:6px"></textarea>
-        </label>
+
+        <div style="margin:0 0 10px">
+          <div style="font-weight:800;font-size:13px;margin-bottom:6px">4. En qué gastó * (seleccioná una opción):</div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">
+            ${EXPENSE_CATEGORIES.map(([k, lbl]) => `
+              <button type="button" id="exp-cat-btn-${k}" class="btn" style="padding:9px 6px;font-size:12.5px;font-weight:800" onclick="selectExpenseCategory('${k}')">${lbl}</button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div id="exp-otros-wrap" class="hidden" style="margin:0 0 12px;padding:8px 10px;background:#fffbeb;border:1.5px solid #d97706;border-radius:8px">
+          <label style="margin:0;font-weight:800;color:#92400e">Detalle de "Otros" * (obligatorio escribir en qué gastó):
+            <textarea id="exp-desc" rows="2" placeholder="Ej. Peaje, gomería, lavado, repuesto..." style="width:100%;padding:7px;border:1.5px solid #d97706;border-radius:6px;background:#fff;margin-top:4px"></textarea>
+          </label>
+        </div>
 
         <div class="actions">
           <button type="button" class="btn primary big-btn" style="flex:1;background:#b45309!important;border-color:#92400e!important" onclick="submitRepartoExpense()">✓ Guardar Gasto</button>
@@ -7054,22 +7166,50 @@ function openRepartoExpenseModal(preselectRepartoId = '') {
 }
 
 function submitRepartoExpense() {
-  const reparto_id = String($('exp-reparto-id')?.value || '').trim();
+  const isMobileMode = expenseModalState.mode === 'mobile_tour';
   const zone = String($('exp-zone')?.value || '').trim();
   const travel_date = String($('exp-date')?.value || '').trim();
   const amount = Math.round((Number($('exp-amount')?.value) || 0) * 100) / 100;
+  const category = String(expenseModalState.category || '').trim();
   const description = String($('exp-desc')?.value || '').trim();
-  if (!reparto_id) return toast('Obligatorio: seleccioná a qué reparto corresponde el gasto');
+
   if (!zone) return toast('Obligatorio: completá la zona a la que viajaste');
   if (!travel_date) return toast('Obligatorio: completá la fecha en que viajaste');
   if (!(amount > 0)) return toast('Obligatorio: ingresá cuánto gastaste (mayor a $0)');
-  if (description.length < 2) return toast('Obligatorio: explicá en qué gastaste esa plata');
+  if (!category) return toast('Obligatorio: seleccioná en qué gastaste (Hotel, Almuerzo, Cena, Urea, Combustible u Otros)');
+  if (category === 'Otros' && description.length < 2) return toast('Obligatorio: escribiste "Otros", explicá en qué gastaste esa plata');
 
-  command('rendicion_expense_add', { reparto_id, zone, travel_date, amount, description }, () => {
-    repartoFilter.repartoId = reparto_id;
+  const payload = {
+    zone,
+    travel_date,
+    amount,
+    category,
+    description: category === 'Otros' ? description : category
+  };
+
+  if (isMobileMode) {
+    const idx = Number($('exp-mobile-tour-idx')?.value);
+    const chosen = (expenseModalState.toursList || [])[idx];
+    if (!chosen || !chosen.tourName) return toast('Obligatorio: seleccioná la gira de camioneta');
+    payload.mobile_tour_name = chosen.tourName;
+    payload.mobile_vehicle_key = chosen.vehicleKey || '';
+    payload.seller_name = chosen.sellerName || user?.name || '';
+  } else {
+    const reparto_id = String($('exp-reparto-id')?.value || '').trim();
+    if (!reparto_id) return toast('Obligatorio: seleccioná el reparto');
+    payload.reparto_id = reparto_id;
+  }
+
+  command('rendicion_expense_add', payload, () => {
     closeModal();
-    toast(`💸 Gasto guardado y restado del reparto: −${cash(amount)}`);
-    repartoPage();
+    if (isMobileMode) {
+      toast(`💸 Gasto (${category}) restado de la gira "${payload.mobile_tour_name}": −${cash(amount)}`);
+      mobileStockPage();
+    } else {
+      repartoFilter.repartoId = payload.reparto_id;
+      toast(`💸 Gasto (${category}) restado del reparto: −${cash(amount)}`);
+      repartoPage();
+    }
   }, true);
 }
 
@@ -11281,6 +11421,25 @@ function getTruckLoaders(vehicleKey) {
   });
 }
 
+function getActiveTourNameForLoader(vehicleKey, loaderName) {
+  const rows = (db.mobile_stock || []).filter(x =>
+    x.vehicle_key === vehicleKey
+    && Number(x.qty) > 0
+    && (String(x.loaded_by || 'General').trim() === String(loaderName || 'General').trim() || matchesSellerName(x.loaded_by, loaderName))
+    && String(x.tour_name || '').trim()
+  );
+  return rows.length ? String(rows[0].tour_name).trim() : '';
+}
+
+function deleteMobileTourExpense(id) {
+  if (!id) return;
+  if (window.confirm && !window.confirm('¿Seguro que querés borrar este gasto de la gira?')) return;
+  command('rendicion_expense_delete', { id }, () => {
+    toast('Gasto borrado');
+    mobileStockPage();
+  }, true);
+}
+
 function mobileStockPage(onlyBody = false) {
   if (!checkAccess('mobile_stock')) return;
   const isViajante = user?.role === 'Viajante';
@@ -11297,6 +11456,28 @@ function mobileStockPage(onlyBody = false) {
   const loaderCardsHtml = curVehLoaders.length ? curVehLoaders.map(loader => {
     const rawLoaderRows = curVehRowsAll.filter(x => (String(x.loaded_by || 'General').trim() || 'General') === loader);
     const loaderTotalQty = rawLoaderRows.reduce((s, x) => s + (Number(x.qty) || 0), 0);
+    const activeTourName = rawLoaderRows.map(x => String(x.tour_name || '').trim()).find(Boolean) || '';
+
+    const giraSales = activeTourName
+      ? (db.sales_orders || []).filter(o =>
+          o.status !== 'cancelado' && o.status !== 'anulado' && o.status !== 'borrador'
+          && o.order_source === 'stock_movil'
+          && normalizeLocKey(o.mobile_tour_name) === normalizeLocKey(activeTourName)
+          && matchesSellerName(o.seller_name, loader)
+        )
+      : [];
+    const totalVendidoGira = Math.round(giraSales.reduce((s, o) => s + (Number(o.total_amount) || 0), 0) * 100) / 100;
+    const giraCobrado = Math.round(giraSales.filter(o => o.payment_status === 'pagado').reduce((s, o) => s + (Number(o.total_amount) || 0), 0) * 100) / 100;
+    const giraExpenses = activeTourName
+      ? (db.rendicion_expenses || []).filter(ex =>
+          !ex.deleted
+          && normalizeLocKey(ex.mobile_tour_name) === normalizeLocKey(activeTourName)
+          && matchesSellerName(ex.seller_name, loader)
+        )
+      : [];
+    const totalGastosGira = Math.round(giraExpenses.reduce((s, ex) => s + (Number(ex.amount) || 0), 0) * 100) / 100;
+    const netoGira = Math.round((totalVendidoGira - totalGastosGira) * 100) / 100;
+
     const filteredRows = rawLoaderRows
       .map(x => {
         const p = (db.products || []).find(pr => pr.codigo === x.code) || { codigo: x.code, nombre: x.code };
@@ -11304,7 +11485,7 @@ function mobileStockPage(onlyBody = false) {
       })
       .filter(x => {
         if (mobileStockState.brand !== 'all' && brandOf(x.product) !== mobileStockState.brand) return false;
-        if (qSearch && !(String(x.product.nombre || '') + ' ' + String(x.code || '') + ' ' + loader).toLocaleLowerCase('es-AR').includes(qSearch)) return false;
+        if (qSearch && !(String(x.product.nombre || '') + ' ' + String(x.code || '') + ' ' + loader + ' ' + activeTourName).toLocaleLowerCase('es-AR').includes(qSearch)) return false;
         return true;
       })
       .sort((a, b) => compareProductsCanonical(a.product, b.product));
@@ -11312,22 +11493,58 @@ function mobileStockPage(onlyBody = false) {
     const safeVk = JSON.stringify(curVeh.key).replace(/"/g, '&quot;');
     const safeVn = JSON.stringify(curVeh.name).replace(/"/g, '&quot;');
     const safeLb = JSON.stringify(loader).replace(/"/g, '&quot;');
+    const safeTn = JSON.stringify(activeTourName).replace(/"/g, '&quot;');
 
     return `
       <div class="card" style="border:2px solid #992626;padding:0;overflow:hidden;margin-bottom:12px">
         <div style="background:#27303f;color:#f1f5f9;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;border-bottom:2px solid #992626">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             <span class="pill confirmado" style="background:#992626;color:#fff;border-color:#b83232">👤 CARGA DE: ${escapeHtml(loader.toUpperCase())}</span>
+            ${activeTourName ? `<span class="pill" style="background:#fef3c7;color:#92400e;border-color:#d97706;font-weight:900">🏷️ GIRA: ${escapeHtml(activeTourName)}</span>` : ''}
             <b style="font-size:16px;color:#fff">${escapeHtml(curVeh.name)}</b>
             <span style="font-size:12.5px;color:#cbd5e1">· ${rawLoaderRows.length} producto(s) · <b>${n(loaderTotalQty)}</b> cargados</span>
           </div>
           <div class="actions">
             <button class="btn primary" style="background:#276749!important;border-color:#22543d!important" onclick="openMobileSaleOrderModal(${safeVk},${safeVn},'venta',${safeLb})">💰 Venta (${escapeHtml(loader)})</button>
+            <button class="btn primary" style="background:#b45309!important;border-color:#92400e!important" onclick="openMobileTourExpenseModal(${safeTn},${safeVk},${safeLb})">💸 Gastos</button>
             <button class="btn primary" onclick="openLoadVehicleModal(${safeVk},${safeLb})">+ Cargar a ${escapeHtml(loader)}</button>
             <button class="btn" style="background:#334155;color:#f1f5f9;border-color:#475569" onclick="openMobileSaleOrderModal(${safeVk},${safeVn},'descarga_fabrica',${safeLb})">🏭 Descarga fábrica</button>
             <button class="btn danger" onclick="clearVehicleMobileStock(${safeVk},${safeVn},${safeLb})">Vaciar carga de ${escapeHtml(loader)}</button>
           </div>
         </div>
+
+        ${activeTourName ? `
+          <div style="padding:10px 12px;background:#f0fdf4;border-bottom:1.5px solid #86efac">
+            <div class="grid overview" style="margin:0">
+              <div class="stat">
+                <span class="muted">💰 Vendido en gira "${escapeHtml(activeTourName)}" (${giraSales.length} venta${giraSales.length === 1 ? '' : 's'})</span>
+                <strong>${cash(totalVendidoGira)}</strong>
+                <div class="muted" style="font-size:11px;margin-top:2px">Cobrado: <b style="color:#15803d">${cash(giraCobrado)}</b></div>
+              </div>
+              <div class="stat" style="border-top:3px solid #d97706">
+                <span class="muted">💸 − Gastos de esta gira (${giraExpenses.length})</span>
+                <strong style="color:#b45309">− ${cash(totalGastosGira)}</strong>
+              </div>
+              <div class="stat" style="border-top:3px solid #15803d;background:#dcfce7">
+                <span class="muted" style="color:#14532d;font-weight:800">= NETO GIRA (Vendido − Gastos)</span>
+                <strong style="color:#14532d;font-size:20px">${cash(netoGira)}</strong>
+              </div>
+            </div>
+            ${giraExpenses.length ? `
+              <div style="margin-top:8px;padding:7px 9px;background:#fffbeb;border:1px solid #d97706;border-radius:6px">
+                <div style="font-size:12px;font-weight:800;color:#92400e;margin-bottom:4px">Gastos cargados en "${escapeHtml(activeTourName)}":</div>
+                <div style="display:flex;flex-wrap:wrap;gap:5px">
+                  ${giraExpenses.map(ex => `
+                    <span class="pill" style="background:#fff;border-color:#d97706;color:#92400e;font-size:11.5px;padding:3px 8px">
+                      <b>${escapeHtml(ex.category || ex.description)}</b>${ex.category === 'Otros' ? ` (${escapeHtml(String(ex.description || '').replace(/^Otros:\s*/i, ''))})` : ''} · ${escapeHtml(ex.zone)} (${escapeHtml(String(ex.travel_date || '').split('-').reverse().join('/'))}): <b>−${cash(ex.amount)}</b>
+                      <button type="button" onclick="deleteMobileTourExpense('${escapeHtml(ex.id)}')" style="border:0;background:transparent;color:#992626;font-weight:900;margin-left:4px;cursor:pointer" title="Borrar gasto">✕</button>
+                    </span>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        ` : ''}
 
         <div style="padding:10px 12px">
           <div class="scroll">
@@ -11394,6 +11611,7 @@ function mobileStockPage(onlyBody = false) {
         </div>
         <div class="actions">
           <button class="btn primary big-btn" style="background:#276749!important;border-color:#22543d!important" onclick="openMobileSaleOrderModal('${escapeHtml(curVeh.key)}','${escapeHtml(curVeh.name)}','venta')">💰 Venta</button>
+          <button class="btn primary big-btn" style="background:#b45309!important;border-color:#92400e!important" onclick="openMobileTourExpenseModal('', '${escapeHtml(curVeh.key)}', '')">💸 Gastos</button>
           <button class="btn primary big-btn" onclick="openLoadVehicleModal('${escapeHtml(curVeh.key)}')">+ Cargar camioneta</button>
           <button class="btn big-btn" onclick="openMobileSaleOrderModal('${escapeHtml(curVeh.key)}','${escapeHtml(curVeh.name)}','descarga_fabrica')">🏭 Descarga fábrica</button>
           <button class="btn" onclick="refreshData()">Actualizar</button>
@@ -11470,6 +11688,69 @@ function mobileStockPage(onlyBody = false) {
       ${loaderCardsHtml}
     </div>
 
+    ${(() => {
+      const namedTours = getMobileNamedToursList();
+      if (!namedTours.length) return '';
+      return `
+        <div class="card" style="border:2px solid #276749;background:#f0fdf4">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+            <h2 style="margin:0;color:#14532d">📊 Resumen de Giras con Nombre (Vendido − Gastos)</h2>
+            <button type="button" class="btn primary" style="background:#b45309!important;border-color:#92400e!important;padding:5px 10px;font-size:12px" onclick="openMobileTourExpenseModal('', '${escapeHtml(curVeh.key)}', '')">💸 Cargar Gasto a una Gira</button>
+          </div>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Nombre de Gira</th>
+                  <th>Viajante / Camioneta</th>
+                  <th>Vendido en Gira</th>
+                  <th>− Gastos</th>
+                  <th>= Neto (Vendido − Gastos)</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${namedTours.map(t => {
+                  const sales = (db.sales_orders || []).filter(o =>
+                    o.status !== 'cancelado' && o.status !== 'anulado' && o.status !== 'borrador'
+                    && o.order_source === 'stock_movil'
+                    && normalizeLocKey(o.mobile_tour_name) === normalizeLocKey(t.tourName)
+                    && matchesSellerName(o.seller_name, t.sellerName)
+                  );
+                  const sumSold = Math.round(sales.reduce((s, o) => s + (Number(o.total_amount) || 0), 0) * 100) / 100;
+                  const exps = (db.rendicion_expenses || []).filter(ex =>
+                    !ex.deleted
+                    && normalizeLocKey(ex.mobile_tour_name) === normalizeLocKey(t.tourName)
+                    && matchesSellerName(ex.seller_name, t.sellerName)
+                  );
+                  const sumExp = Math.round(exps.reduce((s, ex) => s + (Number(ex.amount) || 0), 0) * 100) / 100;
+                  const neto = Math.round((sumSold - sumExp) * 100) / 100;
+                  const sTn = JSON.stringify(t.tourName).replace(/"/g, '&quot;');
+                  const sVk = JSON.stringify(t.vehicleKey || curVeh.key).replace(/"/g, '&quot;');
+                  const sSn = JSON.stringify(t.sellerName || '').replace(/"/g, '&quot;');
+                  return `
+                    <tr>
+                      <td><b>🏷️ ${escapeHtml(t.tourName)}</b></td>
+                      <td><b>${escapeHtml(t.sellerName)}</b>${t.vehicleKey ? ` <span class="muted">· ${escapeHtml(getVehicleInfo(t.vehicleKey).name)}</span>` : ''}</td>
+                      <td><b>${cash(sumSold)}</b> <span class="muted">(${sales.length} vta${sales.length === 1 ? '' : 's'})</span></td>
+                      <td>
+                        <b style="color:#b45309">− ${cash(sumExp)}</b> <span class="muted">(${exps.length})</span>
+                        ${exps.length ? `<div style="margin-top:3px;display:flex;flex-wrap:wrap;gap:3px">${exps.map(ex => `<span class="pill" style="font-size:10px;padding:1px 5px;background:#fffbeb;border-color:#d97706;color:#92400e">${escapeHtml(ex.category || ex.description)} ${cash(ex.amount)} <button type="button" onclick="deleteMobileTourExpense('${escapeHtml(ex.id)}')" style="border:0;background:transparent;color:#992626;font-weight:900;cursor:pointer">✕</button></span>`).join('')}</div>` : ''}
+                      </td>
+                      <td><strong style="font-size:15px;color:#14532d">${cash(neto)}</strong></td>
+                      <td>
+                        <button type="button" class="btn primary" style="padding:4px 8px;font-size:11.5px;background:#b45309!important;border-color:#92400e!important" onclick="openMobileTourExpenseModal(${sTn},${sVk},${sSn})">💸 + Gasto</button>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    })()}
+
     <div class="card">
       <h2 style="margin-top:0">Historial de Cargas y Ventas Directas · ${escapeHtml(curVeh.name)} (${vehMoves.length})</h2>
       <div class="scroll">
@@ -11516,9 +11797,11 @@ function mobileStockPage(onlyBody = false) {
 function openLoadVehicleModal(preselectKey = null, preselectLoader = '') {
   const vk = preselectKey || mobileStockState.vehicleKey || 'sprinter_negra';
   const lockedLoader = user?.role === 'Viajante' ? String(user.name || '').trim() : String(preselectLoader || '').trim();
+  const existingTour = lockedLoader ? getActiveTourNameForLoader(vk, lockedLoader) : '';
   mobileLoadDraft = {
     vehicleKey: vk,
     loadedBy: lockedLoader,
+    tourName: existingTour,
     brand: 'nea',
     walkerSub: 'all',
     search: '',
@@ -11815,7 +12098,7 @@ function renderLoadVehicleModal() {
                   const isSel = st.loadedBy === name;
                   const safeName = JSON.stringify(name).replace(/"/g, '&quot;');
                   return `
-                    <button type="button" class="btn ${isSel ? 'primary' : ''}" style="padding:6px 12px;font-size:12.5px;font-weight:800;${isSel ? 'background:#276749!important;border-color:#22543d!important' : ''}" onclick="mobileLoadDraft.loadedBy=${safeName};renderLoadVehicleModal()">
+                    <button type="button" class="btn ${isSel ? 'primary' : ''}" style="padding:6px 12px;font-size:12.5px;font-weight:800;${isSel ? 'background:#276749!important;border-color:#22543d!important' : ''}" onclick="mobileLoadDraft.loadedBy=${safeName};const exT=getActiveTourNameForLoader(mobileLoadDraft.vehicleKey,${safeName});if(exT&&!mobileLoadDraft.tourName)mobileLoadDraft.tourName=exT;renderLoadVehicleModal()">
                       ${isSel ? '👤 ✓ ' : '👤 '}${escapeHtml(name)}
                     </button>
                   `;
@@ -11824,7 +12107,14 @@ function renderLoadVehicleModal() {
               `}
             </div>
 
-            <input id="ml-note" placeholder="Nota de carga (opcional · ej. Salida ruta Oberá / Carga mañana...)" value="${escapeHtml(st.note)}" oninput="mobileLoadDraft.note=this.value" style="margin:0">
+            <div style="margin-bottom:8px;padding:8px 10px;background:#fffbeb;border:1.5px solid ${String(st.tourName || '').trim().length >= 2 ? '#276749' : '#d97706'};border-radius:8px">
+              <label style="margin:0;font-weight:800;font-size:12.5px;color:${String(st.tourName || '').trim().length >= 2 ? '#14532d' : '#92400e'}">
+                3. Nombre de la Gira * (obligatorio — agrupa ventas y gastos de este viaje)
+                <input id="ml-tour-name" placeholder="Ej. Gira Eldorado / Oberá · 07/12" value="${escapeHtml(st.tourName || '')}" oninput="mobileLoadDraft.tourName=this.value" style="margin-top:4px;font-weight:800;background:#fff">
+              </label>
+            </div>
+
+            <input id="ml-note" placeholder="Nota de carga (opcional · ej. Carga mañana...)" value="${escapeHtml(st.note)}" oninput="mobileLoadDraft.note=this.value" style="margin:0">
           </div>
 
           <!-- RESUMEN DE ARTÍCULOS SUMADOS -->
@@ -11896,6 +12186,12 @@ function submitLoadVehicleModal() {
     if ($('ml-modal-body')) $('ml-modal-body').scrollTop = 0;
     return toast('Seleccioná arriba quién está cargando la camioneta (ej. Potchka)');
   }
+  const tourName = String($('ml-tour-name')?.value ?? mobileLoadDraft.tourName ?? '').trim();
+  if (tourName.length < 2) {
+    if ($('ml-modal-body')) $('ml-modal-body').scrollTop = 0;
+    $('ml-tour-name')?.focus();
+    return toast('Obligatorio: escribí un Nombre de Gira antes de cargar la camioneta');
+  }
   const items = getMobileLoadCartItems();
   if (!items.length) return toast('Sumá al menos un artículo para cargar en la camioneta');
   const veh = getVehicleInfo(mobileLoadDraft.vehicleKey);
@@ -11904,6 +12200,7 @@ function submitLoadVehicleModal() {
     vehicle_key: veh.key,
     vehicle_name: veh.name,
     loaded_by: loadedBy,
+    tour_name: tourName,
     note,
     lines: items.map(it => ({ code: it.code, qty: it.qty, presentation: it.presentation }))
   };
@@ -11911,7 +12208,7 @@ function submitLoadVehicleModal() {
     mobileStockState.vehicleKey = veh.key;
     mobileLoadDraft = null;
     closeModal();
-    toast(`Mercadería cargada en ${veh.name} (Carga de ${loadedBy})`);
+    toast(`Mercadería cargada en ${veh.name} · Gira "${tourName}" (${loadedBy})`);
     mobileStockPage();
   }, true);
 }
@@ -12556,10 +12853,12 @@ function submitMobileVentaDirecta() {
   const combinedNote = pm === 'otro'
     ? ('OTRO: ' + String(st.otroNote || '').trim() + (String(st.note || '').trim() ? ' · ' + String(st.note || '').trim() : ''))
     : String(st.note || '').trim();
+  const activeTourName = getActiveTourNameForLoader(st.vehicleKey, st.loadedBy || 'General');
   const payload = {
     vehicle_key: st.vehicleKey,
     vehicle_name: st.vehicleName,
     loaded_by: st.loadedBy || 'General',
+    tour_name: activeTourName,
     kind: 'venta',
     client_id: st.clientId,
     seller_name: user?.role === 'Viajante' ? user.name : (st.sellerName || selectedClient?.seller_name || user?.name || ''),
@@ -14176,7 +14475,7 @@ function rendicionPage() {
         </div>
         <div class="actions">
           <button type="button" class="btn primary" style="background:#276749!important;border-color:#22543d!important" onclick="shareRendicion(${isViajanteRole ? JSON.stringify(user.name).replace(/"/g, '&quot;') : 'null'})">
-            📲 ${isViajanteRole ? 'Compartir mi Rendición' : 'Compartir Rendición'}
+            📲 ${isViajanteRole ? 'Compartir mi Rendición (PDF)' : 'Compartir Rendición (PDF)'}
           </button>
           <button type="button" class="btn primary" style="background:#27303f!important;border-color:#1e293b!important" onclick="printRendicion(${isViajanteRole ? JSON.stringify(user.name).replace(/"/g, '&quot;') : 'null'})">
             🖨️ ${isViajanteRole ? 'Imprimir mi Rendición' : (rendicionState.seller !== 'all' ? `Imprimir Rendición (${escapeHtml(rendicionState.seller)})` : 'Imprimir Rendición')}
@@ -14257,7 +14556,7 @@ function rendicionPage() {
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             <button type="button" class="btn" style="background:#dcfce7;color:#14532d;border-color:#86efac;font-weight:800;padding:5px 10px;font-size:12px" onclick="shareRendicion(${JSON.stringify(g.sellerName).replace(/"/g, '&quot;')})">
-              📲 Compartir
+              📲 Compartir PDF
             </button>
             <button type="button" class="btn" style="background:#fff;color:#1e293b;border-color:#cbd5e1;font-weight:800;padding:5px 10px;font-size:12px" onclick="printRendicion(${JSON.stringify(g.sellerName).replace(/"/g, '&quot;')})">
               🖨️ Imprimir
@@ -14571,38 +14870,253 @@ function buildRendicionGroupsData(targetSellerName = null) {
   return { activeWeek, groups };
 }
 
+async function buildRendicionPdfBlob(activeWeek, groups) {
+  if (!window.jspdf || !window.jspdf.jsPDF) {
+    throw new Error('La librería PDF todavía se está cargando. Reintentá en un segundo.');
+  }
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const logoConv = await imageDataUrlToPng(brandLogos.nea);
+  const fmtMoney = v => '$ ' + Number(v || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const nowStr = new Date().toLocaleString('es-AR');
+
+  const M = 10;
+  const W = 190;
+
+  groups.forEach((g, idx) => {
+    if (idx > 0) doc.addPage();
+    const bk = computePaidBreakdownByMethod(g.entries.map(e => e.order));
+    const otherBaseSum = Math.round((g.presencialBase + g.telefonicaBase) * 100) / 100;
+    const otherCommSum = Math.round((g.presencialComm + g.telefonicaComm) * 100) / 100;
+    const totalCobradoReal = Math.round((bk.efectivo + bk.transferencia + bk.cheque + bk.echeq) * 100) / 100;
+
+    let y = 10;
+    doc.setDrawColor(0, 0, 0);
+    doc.setTextColor(0, 0, 0);
+
+    // Header
+    if (logoConv && logoConv.png) {
+      const lh = 12;
+      const lw = Math.min(54, lh * logoConv.ratio);
+      doc.addImage(logoConv.png, 'PNG', M, y, lw, lh);
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(14);
+    doc.text('RENDICION SEMANAL DE COMISIONES', M + 58, y + 5.5);
+    doc.setFontSize(10);
+    doc.text(`Viajante: ${String(g.sellerName || '').toUpperCase()}`, M + 58, y + 10.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.text(`Periodo: ${activeWeek.label} (corte sabado 10:00 hs)`, M, y + 17);
+    doc.text(`Emitido: ${nowStr}   |   Pedidos cobrados: ${g.entries.length}`, M + W, y + 17, { align: 'right' });
+    doc.setLineWidth(0.7);
+    doc.line(M, y + 19.5, M + W, y + 19.5);
+    y += 23;
+
+    // KPI 4 columnas
+    const kCols = [46, 52, 40, 52];
+    const kHdrs = ['TOTAL VENTAS COBRADAS', 'NEA / ALTAMIRA (10% · 7%)', 'WALKER (5%)', 'GANANCIA A RENDIR'];
+    doc.setFillColor(234, 238, 243);
+    doc.setLineWidth(0.5);
+    doc.rect(M, y, W, 7, 'FD');
+    doc.rect(M, y + 7, W, 13);
+    let kx = M;
+    for (let i = 0; i < 4; i++) {
+      if (kx > M) doc.line(kx, y, kx, y + 20);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      doc.text(kHdrs[i], kx + kCols[i] / 2, y + 4.7, { align: 'center' });
+      kx += kCols[i];
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.text(fmtMoney(g.totalVentas), M + kCols[0] / 2, y + 15, { align: 'center' });
+    doc.setFontSize(10.5);
+    doc.text(fmtMoney(otherCommSum), M + kCols[0] + kCols[1] / 2, y + 13, { align: 'center' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.text(`Pres 10%: ${fmtMoney(g.presencialComm)} | Tel 7%: ${fmtMoney(g.telefonicaComm)}`, M + kCols[0] + kCols[1] / 2, y + 17.8, { align: 'center' });
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.text(fmtMoney(g.walkerComm), M + kCols[0] + kCols[1] + kCols[2] / 2, y + 13, { align: 'center' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.text(`Base: ${fmtMoney(g.walkerBase)}`, M + kCols[0] + kCols[1] + kCols[2] / 2, y + 17.8, { align: 'center' });
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13.5);
+    doc.text(fmtMoney(g.totalComm), M + kCols[0] + kCols[1] + kCols[2] + kCols[3] / 2, y + 15.2, { align: 'center' });
+    y += 24;
+
+    // Desglose por medio de pago
+    const mCols = [36, 38, 34, 34, 48];
+    const mHdrs = ['EFECTIVO', 'TRANSFERENCIA', 'CHEQUE', 'ECHEQ', 'TOTAL COBRADO'];
+    const mVals = [fmtMoney(bk.efectivo), fmtMoney(bk.transferencia), fmtMoney(bk.cheque), fmtMoney(bk.echeq), fmtMoney(totalCobradoReal)];
+    doc.setFillColor(244, 246, 249);
+    doc.setLineWidth(0.45);
+    doc.rect(M, y, W, 6.5, 'FD');
+    doc.rect(M, y + 6.5, W, 7.5);
+    let mx = M;
+    for (let i = 0; i < 5; i++) {
+      if (mx > M) doc.line(mx, y, mx, y + 14);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      doc.text(mHdrs[i], mx + mCols[i] / 2, y + 4.4, { align: 'center' });
+      doc.setFontSize(8.5);
+      doc.text(mVals[i], mx + mCols[i] / 2, y + 11.5, { align: 'center' });
+      mx += mCols[i];
+    }
+    y += 18;
+
+    // Tabla de pedidos cobrados
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.text(`DETALLE DE PEDIDOS COBRADOS (${g.entries.length})`, M, y);
+    y += 3;
+
+    const pCols = [
+      { lbl: 'FECHA', w: 23, align: 'left' },
+      { lbl: 'PEDIDO / CLIENTE', w: 59, align: 'left' },
+      { lbl: 'VENTA', w: 21, align: 'center' },
+      { lbl: 'PAGO', w: 21, align: 'center' },
+      { lbl: 'NEA/ALT', w: 23, align: 'right' },
+      { lbl: 'WALKER', w: 20, align: 'right' },
+      { lbl: 'COMISION', w: 23, align: 'right' }
+    ];
+
+    const drawOrdersHeader = () => {
+      doc.setFillColor(234, 238, 243);
+      doc.setLineWidth(0.45);
+      doc.rect(M, y, W, 6.5, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7);
+      let px = M;
+      for (const c of pCols) {
+        if (px > M) doc.line(px, y, px, y + 6.5);
+        doc.text(c.lbl, px + c.w / 2, y + 4.4, { align: 'center' });
+        px += c.w;
+      }
+      y += 6.5;
+    };
+
+    drawOrdersHeader();
+    doc.setLineWidth(0.25);
+
+    if (g.entries.length) {
+      for (const { order: o, payDate, comm } of g.entries) {
+        if (y > 266) {
+          doc.addPage();
+          y = 14;
+          drawOrdersHeader();
+        }
+        const rh = 6.4;
+        doc.rect(M, y, W, rh);
+        const isMob = o.order_source === 'stock_movil';
+        const isTel = comm.channel === 'telefonica';
+        const vals = [
+          new Date(payDate).toLocaleDateString('es-AR'),
+          `#${o.order_number || ''} ${o.client_name || ''} (${o.locality || 'S/L'})`,
+          isMob ? 'Movil 10%' : (isTel ? 'Telef 7%' : 'Pres 10%'),
+          formatPaymentMethodPlain(o),
+          fmtMoney(comm.otherComm),
+          fmtMoney(comm.walkerComm),
+          fmtMoney(comm.totalComm)
+        ];
+        let px = M;
+        for (let i = 0; i < pCols.length; i++) {
+          const c = pCols[i];
+          if (px > M) doc.line(px, y, px, y + rh);
+          doc.setFont('helvetica', i === 6 ? 'bold' : 'normal');
+          doc.setFontSize(7.4);
+          const txt = doc.splitTextToSize(String(vals[i] || ''), c.w - 2.4)[0] || '';
+          if (c.align === 'center') doc.text(txt, px + c.w / 2, y + 4.4, { align: 'center' });
+          else if (c.align === 'right') doc.text(txt, px + c.w - 1.2, y + 4.4, { align: 'right' });
+          else doc.text(txt, px + 1.2, y + 4.4);
+          px += c.w;
+        }
+        y += rh;
+      }
+    } else {
+      doc.rect(M, y, W, 8);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.text('Sin pedidos cobrados en este periodo.', M + W / 2, y + 5.2, { align: 'center' });
+      y += 8;
+    }
+
+    // Fila Totales
+    doc.setFillColor(234, 238, 243);
+    doc.setLineWidth(0.5);
+    doc.rect(M, y, W, 7.5, 'FD');
+    const leftSpan = pCols[0].w + pCols[1].w + pCols[2].w + pCols[3].w;
+    doc.line(M + leftSpan, y, M + leftSpan, y + 7.5);
+    doc.line(M + leftSpan + pCols[4].w, y, M + leftSpan + pCols[4].w, y + 7.5);
+    doc.line(M + leftSpan + pCols[4].w + pCols[5].w, y, M + leftSpan + pCols[4].w + pCols[5].w, y + 7.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.text(`TOTALES (${g.entries.length} ped. · Base ${fmtMoney(otherBaseSum + g.walkerBase)})`, M + leftSpan - 2, y + 5, { align: 'right' });
+    doc.text(fmtMoney(otherCommSum), M + leftSpan + pCols[4].w - 1.2, y + 5, { align: 'right' });
+    doc.text(fmtMoney(g.walkerComm), M + leftSpan + pCols[4].w + pCols[5].w - 1.2, y + 5, { align: 'right' });
+    doc.setFontSize(9);
+    doc.text(fmtMoney(g.totalComm), M + W - 1.2, y + 5, { align: 'right' });
+    y += 22;
+
+    // Firmas
+    if (y > 272) { doc.addPage(); y = 26; }
+    doc.setLineWidth(0.4);
+    doc.line(M + 6, y, M + 82, y);
+    doc.line(M + 108, y, M + 184, y);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.text(`Firma y Aclaracion · ${g.sellerName}`, M + 44, y + 4.5, { align: 'center' });
+    doc.text('Firma y Aclaracion · Administracion / Dueno', M + 146, y + 4.5, { align: 'center' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.text('Viajante / Vendedor', M + 44, y + 8.5, { align: 'center' });
+    doc.text('Plasticos del NEA · Conforme Rendicion', M + 146, y + 8.5, { align: 'center' });
+  });
+
+  const namePart = groups.length === 1 ? groups[0].sellerName : 'Todos';
+  const cleanName = String(namePart || 'Rendicion').replace(/[^a-zA-Z0-9_-]+/g, '_');
+  const cleanWeek = String(activeWeek.shortLabel || 'Semana').replace(/[^a-zA-Z0-9_-]+/g, '_');
+  const filename = `RENDICION_${cleanName}_${cleanWeek}.pdf`;
+  return { blob: doc.output('blob'), filename };
+}
+
 async function shareRendicion(targetSellerName = null) {
   if (!checkAccess('rendicion')) return;
   const { activeWeek, groups } = buildRendicionGroupsData(targetSellerName);
   if (!groups.length) return toast('No hay rendiciones cargadas para compartir en esta semana');
 
-  const blocks = groups.map(g => {
-    const bk = computePaidBreakdownByMethod(g.entries.map(e => e.order));
-    const otherCommSum = Math.round((g.presencialComm + g.telefonicaComm) * 100) / 100;
-    const pedLines = g.entries.map(({ order: o, comm }) =>
-      `• #${o.order_number || ''} ${o.client_name} (${o.locality || 'S/L'}) · ${formatPaymentMethodPlain(o)} · Base ${cash(comm.totalBase)} → Com. *${cash(comm.totalComm)}*`
-    ).join('\n');
-    const expLines = g.expenses.map(ex =>
-      `• ${String(ex.travel_date || '').split('-').reverse().join('/')} · ${ex.zone}: *${cash(ex.amount)}* (${ex.description})`
-    ).join('\n');
+  try {
+    toast('Generando PDF de la Rendición...');
+    const { blob, filename } = await buildRendicionPdfBlob(activeWeek, groups);
+    const pdfFile = new File([blob], filename, { type: 'application/pdf' });
 
-    return [
-      `📊 *RENDICIÓN SEMANAL · PLÁSTICOS DEL NEA*`,
-      `👤 Viajante: *${g.sellerName}*`,
-      `📅 ${activeWeek.label}`,
-      ``,
-      `💰 Ventas cobradas (${g.entries.length} ped.): *${cash(g.totalVentas)}*`,
-      `✅ *GANANCIA / COMISIÓN: ${cash(g.totalComm)}*`,
-      `   · NEA/Altamira (10% Pres. / 7% Tel.): ${cash(otherCommSum)}`,
-      `   · Walker (5%): ${cash(g.walkerComm)}`,
-      ``,
-      `💵 Cobrado por medio: Ef. ${cash(bk.efectivo)} · Transf. ${cash(bk.transferencia)} · Cheque ${cash(bk.cheque)} · Echeq ${cash(bk.echeq)}`,
-      g.entries.length ? `\n📋 *Detalle de pedidos cobrados:*\n${pedLines}` : '',
-      g.expenses.length ? `\n💸 *Gastos de viaje (${g.expenses.length} · Total ${cash(g.totalExpenses)}):*\n${expLines}` : `\n💸 Gastos de viaje: $ 0,00`
-    ].filter(Boolean).join('\n');
-  }).join('\n\n────────────────────\n\n');
+    if (navigator.share && navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
+      try {
+        await navigator.share({
+          files: [pdfFile],
+          title: `Rendición Semanal · ${activeWeek.shortLabel}`,
+          text: `Rendición Semanal · Plásticos del NEA`
+        });
+        return;
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+      }
+    }
 
-  await shareTextOrWhatsapp(`Rendición Semanal · ${activeWeek.shortLabel}`, blocks);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast(`📄 PDF de Rendición descargado: ${filename}`);
+  } catch (err) {
+    toast('Error al generar PDF de Rendición: ' + (err?.message || err));
+  }
 }
 
 function printRendicion(targetSellerName = null) {
