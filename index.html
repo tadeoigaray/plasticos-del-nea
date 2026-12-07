@@ -1,16 +1,23 @@
-<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Plásticos del NEA · Gestión Comercial</title><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><style>
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><title>Plásticos del NEA · Gestión Comercial</title><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><style>
 :root{
   font-family:Inter,"Segoe UI",system-ui,-apple-system,sans-serif;
   color:#1e293b;
   background:#dce2e9;
+  -webkit-text-size-adjust:100%;
 }
 *{box-sizing:border-box}
+html,body{
+  overflow-x:hidden;
+  overflow-anchor:none;
+  overscroll-behavior-x:none;
+}
 body{
   margin:0;
   background:#dce2e9;
   color:#1e293b;
 }
-button,input,select,textarea{font:inherit}
+button,input,select,textarea{font:inherit;touch-action:manipulation}
+a,label{touch-action:manipulation}
 button{cursor:pointer}
 
 /* ENCABEZADO COMPACTO SOBRIO GRIS OSCURO CON DETALLE BORDO/ROJO APAGADO */
@@ -653,6 +660,7 @@ body.mobile-sim .sticky-cart{max-width:418px;margin:0 auto}
 }
 
 @media(max-width:760px){
+  input,select,textarea{font-size:16px!important}
   header{padding:8px 10px;min-height:52px;gap:6px;flex-wrap:nowrap}
   header img{width:34px;height:34px;padding:2px}
   header .head{gap:8px;min-width:0;flex:1}
@@ -1283,11 +1291,14 @@ let statsFilter = {
 // Estado de PEDIDOS Y PRECIOS
 let commTab = 'orders'; // 'orders' | 'clients' | 'prices'
 let commFilter = {
+  viewTab: 'pendientes', // 'pendientes' | 'historial'
   search: '',
   seller: 'all',
   locality: 'all',
+  localities: [],
   payment: 'all', // 'all' | 'pendiente' | 'pagado'
-  visitStatus: 'all' // 'all' | 'visited' | 'pending'
+  visitStatus: 'all', // 'all' | 'visited' | 'pending'
+  expandedSeller: ''
 };
 let priceBrandFilter = 'all';
 let priceSearchFilter = '';
@@ -2009,6 +2020,48 @@ function isOwnSellerRecord(sellerId, sellerName) {
   if (sellerId && user.id && String(sellerId) === String(user.id)) return true;
   if (sellerName && matchesSellerName(sellerName, user.name)) return true;
   return false;
+}
+
+function sellerInitialTag(sellerName) {
+  const k = normalizeLocKey(sellerName || '');
+  if (!k) return '';
+  if (k.includes('potchka')) return '(P)';
+  if (k.includes('monica')) return '(M)';
+  if (k.includes('tadeo')) return '(T)';
+  if (k.includes('lautaro') || k.includes('laucha')) return '(L)';
+  return '(' + String(sellerName).trim().charAt(0).toUpperCase() + ')';
+}
+
+function setContentKeepingScroll(html) {
+  const el = $('content');
+  if (!el) return;
+  const sx = window.scrollX || 0;
+  const sy = window.scrollY || 0;
+  el.innerHTML = html;
+  if (sy > 0 || sx > 0) {
+    requestAnimationFrame(() => window.scrollTo(sx, sy));
+  }
+}
+
+async function shareTextOrWhatsapp(title, text) {
+  if (navigator.share) {
+    try {
+      await navigator.share({ title, text });
+      return;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+    }
+  }
+  const waUrl = 'https://wa.me/?text=' + encodeURIComponent(text);
+  const w = window.open(waUrl, '_blank');
+  if (!w) {
+    try {
+      await navigator.clipboard?.writeText(text);
+      toast('Texto copiado al portapapeles para pegar en WhatsApp');
+    } catch {
+      window.location.href = waUrl;
+    }
+  }
 }
 
 function isOwnerOnlyClient(c) {
@@ -3497,7 +3550,8 @@ async function loadRemote() {
     reparto_clients: d.reparto_clients || [],
     sales_orders: rawOrders,
     visits: (d.visits || (testMode ? seed.visits : [])).filter(v => v.reason !== '__DELETED__' && isNotDeleted(v.id)),
-    tours: (d.tours || (testMode ? seed.tours : [])).filter(t => t.notes !== '__DELETED__' && isNotDeleted(t.id))
+    tours: (d.tours || (testMode ? seed.tours : [])).filter(t => t.notes !== '__DELETED__' && isNotDeleted(t.id)),
+    rendicion_expenses: (d.rendicion_expenses || []).filter(e => !e.deleted && isNotDeleted(e.id))
   };
   db.routes = [...new Set([
     ...db.totals.map(x => x.name),
@@ -4673,7 +4727,7 @@ function newOrderPage() {
     </div>
   ` : '';
 
-  $('content').innerHTML = `
+  setContentKeepingScroll(`
     <div class="agile-wrap">
       ${orderFlow.lastSavedNotice ? `
         <div class="card" style="padding:9px 11px;border-color:#7fb093;background:#dcebe1;margin:0 0 10px">
@@ -4703,7 +4757,7 @@ function newOrderPage() {
       ${bodyHtml}
     </div>
     ${bottomBarHtml}
-  `;
+  `);
 }
 
 function getCartItemsList(clientObj) {
@@ -5666,21 +5720,23 @@ function quickMarkOrderPaid(orderId, method = 'efectivo', extra = {}) {
   }, true);
 }
 
-// Cálculo automático bidireccional para "Mitad y mitad" (Efectivo + Transferencia con +10% sobre la diferencia)
-function recalcSplitPaymentInputs(baseTotal, changedField, cashInputId, transfInputId) {
+// Cálculo automático bidireccional para "Mitad y mitad" (Efectivo + Transferencia; suma +10% solo si está tildada la casilla 10%)
+function recalcSplitPaymentInputs(baseTotal, changedField, cashInputId, transfInputId, surchargeChkId = null) {
   const T = Math.max(0, Number(baseTotal) || 0);
   const cashEl = $(cashInputId);
   const transfEl = $(transfInputId);
   if (!cashEl || !transfEl) return;
+  const chkEl = surchargeChkId ? $(surchargeChkId) : null;
+  const mult = chkEl ? (chkEl.checked ? 1.10 : 1.00) : 1.00;
 
   if (changedField === 'cash') {
     const ef = Math.max(0, Number(cashEl.value) || 0);
     const diffBase = Math.max(0, T - ef);
-    const trWithSurcharge = Math.round(diffBase * 1.10 * 100) / 100;
-    transfEl.value = trWithSurcharge;
+    const trCalc = Math.round(diffBase * mult * 100) / 100;
+    transfEl.value = trCalc;
   } else {
     const tr = Math.max(0, Number(transfEl.value) || 0);
-    const coveredBase = tr / 1.10;
+    const coveredBase = tr / mult;
     const remCash = Math.round(Math.max(0, T - coveredBase) * 100) / 100;
     cashEl.value = remCash;
   }
@@ -5774,7 +5830,8 @@ function openPaymentModal(orderId, forcedStatus = null) {
     : Math.round((baseTotal / 2) * 100) / 100;
   const initSplitTransf = o.payment_method === 'mitad' && Number(o.paid_transfer_amount) > 0
     ? Number(o.paid_transfer_amount)
-    : Math.round(Math.max(0, baseTotal - initSplitCash) * 1.10 * 100) / 100;
+    : Math.round(Math.max(0, baseTotal - initSplitCash) * 100) / 100;
+  const initSplitHas10 = o.payment_method === 'mitad' && (initSplitCash + initSplitTransf) > (baseTotal * 1.02);
   const initCcPay = Number(o.cc_initial_payment) || 0;
   const initCcMethod = o.cc_initial_method || 'efectivo';
   const initCcRem = Math.max(0, Math.round((baseTotal - initCcPay) * 100) / 100);
@@ -5885,15 +5942,21 @@ function openPaymentModal(orderId, forcedStatus = null) {
           </div>
 
           <div id="pay-mitad-box" class="${currentMethod === 'mitad' ? '' : 'hidden'} notice" style="background:#ebe1e1;border-color:#992626">
-            <div style="font-weight:800;color:#821c1c;margin-bottom:6px">
-              Mitad y mitad · Completá una casilla y la otra se calcula sola (con +10% en la diferencia de transferencia):
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+              <div style="font-weight:800;color:#821c1c">
+                Mitad y mitad · Completá una casilla y la otra se calcula sola:
+              </div>
+              <label style="margin:0;display:inline-flex;align-items:center;gap:6px;padding:5px 10px;background:#fff;border:1.5px solid #992626;border-radius:8px;font-weight:800;font-size:12.5px;color:#821c1c;cursor:pointer">
+                <input type="checkbox" id="modal-split-10" ${initSplitHas10 ? 'checked' : ''} onchange="recalcSplitPaymentInputs(${baseTotal}, 'cash', 'modal-split-cash', 'modal-split-transf', 'modal-split-10')" style="width:18px;height:18px;margin:0;accent-color:#992626">
+                <span>10% (sumar +10% a la otra mitad)</span>
+              </label>
             </div>
             <div class="grid" style="grid-template-columns:1fr 1fr;gap:10px">
               <label>Monto en Efectivo ($)
-                <input type="number" min="0" step="0.01" id="modal-split-cash" value="${initSplitCash}" oninput="recalcSplitPaymentInputs(${baseTotal}, 'cash', 'modal-split-cash', 'modal-split-transf')" style="font-weight:800;font-size:15px">
+                <input type="number" min="0" step="0.01" id="modal-split-cash" value="${initSplitCash}" oninput="recalcSplitPaymentInputs(${baseTotal}, 'cash', 'modal-split-cash', 'modal-split-transf', 'modal-split-10')" style="font-weight:800;font-size:15px">
               </label>
-              <label>Monto en Transferencia ($ con +10%)
-                <input type="number" min="0" step="0.01" id="modal-split-transf" value="${initSplitTransf}" oninput="recalcSplitPaymentInputs(${baseTotal}, 'transf', 'modal-split-cash', 'modal-split-transf')" style="font-weight:800;font-size:15px;color:#2b6cb0">
+              <label>Otra mitad · Transferencia ($)
+                <input type="number" min="0" step="0.01" id="modal-split-transf" value="${initSplitTransf}" oninput="recalcSplitPaymentInputs(${baseTotal}, 'transf', 'modal-split-cash', 'modal-split-transf', 'modal-split-10')" style="font-weight:800;font-size:15px;color:#2b6cb0">
               </label>
             </div>
           </div>
@@ -7057,7 +7120,8 @@ function repartoPage(onlyBody = false) {
                   : Math.round((rEfect / 2) * 100) / 100;
                 const initHalfTransf = o.payment_method === 'mitad' && Number(o.paid_transfer_amount) > 0
                   ? Number(o.paid_transfer_amount)
-                  : Math.round(Math.max(0, rEfect - initHalfCash) * 1.10 * 100) / 100;
+                  : Math.round(Math.max(0, rEfect - initHalfCash) * 100) / 100;
+                const initHalfHas10 = o.payment_method === 'mitad' && (initHalfCash + initHalfTransf) > (rEfect * 1.02);
 
                 return `
                   <tr>
@@ -7156,15 +7220,21 @@ function repartoPage(onlyBody = false) {
 
                             ${isSplitOpen ? `
                               <div style="margin-top:8px;padding:8px;background:#f7f9fb;border:1.5px solid #992626;border-radius:6px">
-                                <div style="font-size:11px;font-weight:700;color:#821c1c;margin-bottom:5px">
-                                  Completá una casilla y la otra calcula la diferencia (con +10% en transferencia):
+                                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+                                  <div style="font-size:11px;font-weight:700;color:#821c1c">
+                                    Mitad y mitad (sin tilde = precio efectivo):
+                                  </div>
+                                  <label style="margin:0;display:inline-flex;align-items:center;gap:5px;padding:3px 8px;background:#fff;border:1.5px solid #992626;border-radius:6px;font-size:11.5px;font-weight:800;color:#821c1c;cursor:pointer">
+                                    <input type="checkbox" id="rep-split-10-${escapeHtml(o.id)}" ${initHalfHas10 ? 'checked' : ''} onchange="recalcSplitPaymentInputs(${rEfect}, 'cash', 'rep-split-ef-${escapeHtml(o.id)}', 'rep-split-tr-${escapeHtml(o.id)}', 'rep-split-10-${escapeHtml(o.id)}')" style="width:16px;height:16px;margin:0;accent-color:#992626">
+                                    <span>10%</span>
+                                  </label>
                                 </div>
                                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
                                   <label style="margin:0;font-size:11px">Efectivo ($)
-                                    <input type="number" min="0" step="0.01" id="rep-split-ef-${escapeHtml(o.id)}" value="${initHalfCash}" oninput="recalcSplitPaymentInputs(${rEfect}, 'cash', 'rep-split-ef-${escapeHtml(o.id)}', 'rep-split-tr-${escapeHtml(o.id)}')" style="font-weight:800;font-size:13px;padding:4px 6px">
+                                    <input type="number" min="0" step="0.01" id="rep-split-ef-${escapeHtml(o.id)}" value="${initHalfCash}" oninput="recalcSplitPaymentInputs(${rEfect}, 'cash', 'rep-split-ef-${escapeHtml(o.id)}', 'rep-split-tr-${escapeHtml(o.id)}', 'rep-split-10-${escapeHtml(o.id)}')" style="font-weight:800;font-size:13px;padding:4px 6px">
                                   </label>
-                                  <label style="margin:0;font-size:11px">Transferencia ($ +10%)
-                                    <input type="number" min="0" step="0.01" id="rep-split-tr-${escapeHtml(o.id)}" value="${initHalfTransf}" oninput="recalcSplitPaymentInputs(${rEfect}, 'transf', 'rep-split-ef-${escapeHtml(o.id)}', 'rep-split-tr-${escapeHtml(o.id)}')" style="font-weight:800;font-size:13px;padding:4px 6px;color:#2b6cb0">
+                                  <label style="margin:0;font-size:11px">Otra mitad ($)
+                                    <input type="number" min="0" step="0.01" id="rep-split-tr-${escapeHtml(o.id)}" value="${initHalfTransf}" oninput="recalcSplitPaymentInputs(${rEfect}, 'transf', 'rep-split-ef-${escapeHtml(o.id)}', 'rep-split-tr-${escapeHtml(o.id)}', 'rep-split-10-${escapeHtml(o.id)}')" style="font-weight:800;font-size:13px;padding:4px 6px;color:#2b6cb0">
                                   </label>
                                 </div>
                                 <button type="button" class="btn primary" style="width:100%;margin-top:6px;padding:5px 8px;font-size:12px" onclick="confirmInlineSplitPayment('${escapeHtml(o.id)}', 'rep-split-ef-${escapeHtml(o.id)}', 'rep-split-tr-${escapeHtml(o.id)}')">
@@ -7236,7 +7306,7 @@ function repartoPage(onlyBody = false) {
     </div>
   `;
   if (onlyBody && updateContainersFromHtml(['reparto-results-body', 'reparto-count-badge'], html)) return;
-  $('content').innerHTML = html;
+  setContentKeepingScroll(html);
 }
 
 // ============================================================================
@@ -8280,12 +8350,44 @@ function commercialPage(onlyBody = false) {
     html += renderCommercialPricesTab();
   }
 
-  $('content').innerHTML = html;
+  setContentKeepingScroll(html);
+}
+
+function toggleCommLocality(loc) {
+  if (!Array.isArray(commFilter.localities)) commFilter.localities = [];
+  const k = normalizeLocKey(loc);
+  const idx = commFilter.localities.findIndex(x => normalizeLocKey(x) === k);
+  if (idx >= 0) commFilter.localities.splice(idx, 1);
+  else commFilter.localities.push(loc);
+  commercialPage();
+}
+
+function clearCommLocalities() {
+  commFilter.localities = [];
+  commercialPage();
+}
+
+function selectCommSellerCard(sellerKey) {
+  if (sellerKey === '__all__') {
+    commFilter.expandedSeller = '__all__';
+    commercialPage();
+    return;
+  }
+  const next = commFilter.expandedSeller === sellerKey ? '' : sellerKey;
+  commFilter.expandedSeller = next;
+  commercialPage();
+  if (next) {
+    setTimeout(() => {
+      const target = document.getElementById('comm-seller-sec-' + next.replace(/[^a-z0-9]/g, '_'));
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  }
 }
 
 function renderCommercialOrdersTab() {
   const isViajanteRole = user?.role === 'Viajante';
   const isOwnerRole = user?.role === 'Dueño' || user?.role === 'Moderador';
+  const viewTab = commFilter.viewTab === 'historial' ? 'historial' : 'pendientes';
 
   const allOrders = (db.sales_orders || [])
     .filter(o => {
@@ -8300,17 +8402,35 @@ function renderCommercialOrdersTab() {
     .slice()
     .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 
-  const localities = dedupeLocalities([
-    ...(db.clients || []).map(c => c.locality),
-    ...allOrders.map(o => o.locality)
-  ]);
+  const isHistoryOrder = o => o.payment_status === 'pagado' || o.payment_status === 'cuenta_corriente';
+  const pendingOrdersAll = allOrders.filter(o => !isHistoryOrder(o));
+  const historyOrdersAll = allOrders.filter(o => isHistoryOrder(o));
+  const tabBaseOrders = viewTab === 'historial' ? historyOrdersAll : pendingOrdersAll;
+
+  // Localidades normalizadas presentes en la vista actual (con conteo por pueblo)
+  const locGroups = new Map();
+  for (const o of tabBaseOrders) {
+    const nice = formatLocalityDisplay(o.locality || 'Sin localidad');
+    const key = normalizeLocKey(nice);
+    if (!locGroups.has(key)) {
+      locGroups.set(key, { key, label: nice, count: 0 });
+    } else {
+      const prev = locGroups.get(key);
+      if (/[áéíóúüñÁÉÍÓÚÜÑ]/.test(nice) && !/[áéíóúüñÁÉÍÓÚÜÑ]/.test(prev.label)) prev.label = nice;
+    }
+    locGroups.get(key).count += 1;
+  }
+  const allLocEntries = Array.from(locGroups.values()).sort((a, b) => a.label.localeCompare(b.label, 'es'));
+  commFilter.localities = (Array.isArray(commFilter.localities) ? commFilter.localities : [])
+    .filter(sel => locGroups.has(normalizeLocKey(sel)))
+    .map(sel => locGroups.get(normalizeLocKey(sel)).label);
+  const selectedLocKeySet = new Set(commFilter.localities.map(s => normalizeLocKey(s)));
 
   const q = String(commFilter.search || '').trim().toLocaleLowerCase('es-AR');
-  const filtered = allOrders.filter(o => {
-    if (!isViajanteRole && commFilter.seller !== 'all' && !matchesSellerName(o.seller_name, commFilter.seller)) return false;
-    if (commFilter.locality !== 'all' && !sameLocality(o.locality, commFilter.locality)) return false;
-    if (commFilter.payment !== 'all') {
-      const pSt = o.payment_status === 'pagado' ? 'pagado' : o.payment_status === 'cuenta_corriente' ? 'cuenta_corriente' : 'pendiente';
+  const filtered = tabBaseOrders.filter(o => {
+    if (selectedLocKeySet.size > 0 && !selectedLocKeySet.has(normalizeLocKey(o.locality || 'Sin localidad'))) return false;
+    if (viewTab === 'historial' && commFilter.payment !== 'all') {
+      const pSt = o.payment_status === 'pagado' ? 'pagado' : 'cuenta_corriente';
       if (pSt !== commFilter.payment) return false;
     }
     if (!q) return true;
@@ -8326,7 +8446,7 @@ function renderCommercialOrdersTab() {
     if (o.payment_status === 'cuenta_corriente') return s + (o.paid_cc_amount != null ? Number(o.paid_cc_amount) : Math.max(0, amt - (Number(o.cc_initial_payment) || 0)));
     return s + amt;
   }, 0);
-  const inTotalsCount = allOrders.filter(o => !!o.in_totals).length;
+  const inTotalsCount = allOrders.filter(o => !!o.in_totals && !isExcludedFromTotalsRepartoOrder(o)).length;
 
   // Registro de ediciones realizadas en Reparto (para que los jefes tengan historial completo)
   const repartoEditEntries = [];
@@ -8346,7 +8466,7 @@ function renderCommercialOrdersTab() {
   // Agrupar pedidos separados por Viajante
   const sellerGroupsMap = new Map();
   for (const sName of SELLERS) {
-    sellerGroupsMap.set(sName.toLocaleLowerCase('es-AR'), { sellerName: sName, orders: [] });
+    sellerGroupsMap.set(normalizeLocKey(sName), { key: normalizeLocKey(sName), sellerName: sName, orders: [] });
   }
   for (const o of filtered) {
     const rawS = String(o.seller_name || 'Sin viajante').trim();
@@ -8358,24 +8478,52 @@ function renderCommercialOrdersTab() {
       }
     }
     if (!matchedKey) {
-      matchedKey = rawS.toLocaleLowerCase('es-AR');
+      matchedKey = normalizeLocKey(rawS);
       if (!sellerGroupsMap.has(matchedKey)) {
-        sellerGroupsMap.set(matchedKey, { sellerName: rawS, orders: [] });
+        sellerGroupsMap.set(matchedKey, { key: matchedKey, sellerName: rawS, orders: [] });
       }
     }
     sellerGroupsMap.get(matchedKey).orders.push(o);
   }
+  const fourSellerCards = SELLERS.map(sName => {
+    const k = normalizeLocKey(sName);
+    const grp = sellerGroupsMap.get(k) || { key: k, sellerName: sName, orders: [] };
+    return {
+      key: k,
+      sellerName: sName,
+      displayLabel: sName === 'Lautaro' ? 'Lautaro (Laucha)' : sName,
+      count: grp.orders.length,
+      total: grp.orders.reduce((s, o) => s + (Number(o.total_amount) || 0), 0)
+    };
+  });
+
   const activeSellerGroups = Array.from(sellerGroupsMap.values()).filter(g => g.orders.length > 0);
+  const shownSellerGroups = isOwnerRole
+    ? (commFilter.expandedSeller === '__all__' || q
+        ? activeSellerGroups
+        : (commFilter.expandedSeller
+            ? activeSellerGroups.filter(g => g.key === commFilter.expandedSeller)
+            : []))
+    : activeSellerGroups;
 
   return `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+      <button type="button" class="btn ${viewTab === 'pendientes' ? 'primary' : ''}" style="padding:11px 10px;font-size:13.5px;font-weight:800;${viewTab === 'pendientes' ? 'background:#992626!important;border-color:#7c1d1d!important' : ''}" onclick="commFilter.viewTab='pendientes';commFilter.localities=[];commercialPage()">
+        ⏳ Pendientes de entrega / cobro (${pendingOrdersAll.length})
+      </button>
+      <button type="button" class="btn ${viewTab === 'historial' ? 'primary' : ''}" style="padding:11px 10px;font-size:13.5px;font-weight:800;${viewTab === 'historial' ? 'background:#276749!important;border-color:#22543d!important' : ''}" onclick="commFilter.viewTab='historial';commFilter.localities=[];commercialPage()">
+        📜 Historial · Pagados / Cta. Cte. (${historyOrdersAll.length})
+      </button>
+    </div>
+
     ${isOwnerRole ? `
       <div id="comm-orders-overview" class="grid overview" style="margin-top:0;margin-bottom:8px">
         <div class="stat">
-          <span class="muted">Pedidos Mostrados (${filtered.length})</span>
+          <span class="muted">${viewTab === 'historial' ? 'Pedidos en Historial' : 'Pedidos Pendientes'} (${filtered.length})</span>
           <strong>${cash(totalShown)}</strong>
         </div>
         <div class="stat">
-          <span class="muted">Pedidos Pagados (${paidBreakdownAll.paidCount})</span>
+          <span class="muted">Pagados mostrados (${paidBreakdownAll.paidCount})</span>
           <strong style="color:#15803d">${cash(totalPaid)}</strong>
           <div style="margin-top:6px;padding-top:5px;border-top:1px solid #cfd7e0;font-size:11.5px;display:grid;grid-template-columns:1fr 1fr;gap:3px 8px;color:#1e293b">
             <span>Efectivo: <b style="color:#15803d">${cash(paidBreakdownAll.efectivo)}</b></span>
@@ -8390,7 +8538,7 @@ function renderCommercialOrdersTab() {
           ${paidBreakdownAll.cuentaCorriente > 0 ? `<div class="muted" style="font-size:11px;margin-top:3px">En Cta. Cte.: <b style="color:#9a5b13">${cash(paidBreakdownAll.cuentaCorriente)}</b></div>` : ''}
         </div>
         <div class="stat">
-          <span class="muted">Pasados a Planilla de Totales</span>
+          <span class="muted">En Planilla de Totales</span>
           <strong style="color:#2b6cb0">${inTotalsCount} pedido${inTotalsCount === 1 ? '' : 's'}</strong>
         </div>
       </div>
@@ -8433,46 +8581,99 @@ function renderCommercialOrdersTab() {
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
         <div>
-          <h2 style="margin:0">${isViajanteRole ? `Mis Pedidos Registrados (${escapeHtml(user.name)})` : 'Pedidos Registrados (Separados por Viajante)'}</h2>
-          <p class="muted" style="margin:2px 0 0">${isViajanteRole ? 'Aquí ves únicamente tus ventas y pedidos registrados.' : 'Los pedidos cargados llegan acá separados por viajante.'} Tocá <b>"Pasar a Totales"</b> para enviar a Totales o <b>"Remito"</b> para imprimir el Remito X.</p>
+          <h2 style="margin:0">${viewTab === 'historial'
+            ? (isViajanteRole ? `Mi Historial de Pedidos (${escapeHtml(user.name)})` : 'Historial · Pedidos Pagados y Cuenta Corriente')
+            : (isViajanteRole ? `Mis Pedidos Pendientes (${escapeHtml(user.name)})` : 'Pedidos Pendientes (Entrega / Visita / Cobro)')}</h2>
+          <p class="muted" style="margin:2px 0 0">${viewTab === 'historial'
+            ? 'Todos los pedidos marcados como Pagado o Cuenta Corriente pasan automáticamente acá.'
+            : 'Acá ves únicamente los pedidos pendientes. Al marcarlos Pagado o Cuenta Corriente pasan directo al Historial.'}</p>
         </div>
         <div class="actions">
-          ${(() => {
-            const passableAll = filtered.filter(o => !isExcludedFromTotalsRepartoOrder(o));
+          ${viewTab === 'pendientes' ? (() => {
+            const passableAll = filtered.filter(o => !isExcludedFromTotalsRepartoOrder(o) && !o.in_totals);
             return passableAll.length ? `
             <button class="btn primary" style="background:#2b6cb0!important;border-color:#2c5282!important" onclick="passFilteredOrdersToTotals(${JSON.stringify(passableAll.map(o => o.id)).replace(/"/g, '&quot;')})">
-              Pasar todos los mostrados a Totales (${passableAll.length})
+              Pasar mostrados a Totales (${passableAll.length})
             </button>
           ` : '';
-          })()}
+          })() : ''}
           <button class="btn" onclick="go('totals')">Ir a Totales (${inTotalsCount})</button>
           <button class="btn primary" onclick="go('new_order')">+ Nuevo pedido</button>
         </div>
       </div>
 
-      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr))">
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr));margin-bottom:8px">
         <input id="comm-orders-search" placeholder="Buscar por cliente o # pedido..." value="${escapeHtml(commFilter.search)}" oninput="commFilter.search=this.value;commercialPage(true)">
-        ${!isViajanteRole ? `
-          <select onchange="commFilter.seller=this.value;commercialPage()">
-            <option value="all" ${commFilter.seller === 'all' ? 'selected' : ''}>Todos los viajantes</option>
-            ${SELLERS.map(s => `<option value="${s}" ${commFilter.seller === s ? 'selected' : ''}>${s}</option>`).join('')}
+        ${viewTab === 'historial' ? `
+          <select onchange="commFilter.payment=this.value;commercialPage()">
+            <option value="all" ${commFilter.payment === 'all' ? 'selected' : ''}>Historial: Pagados y Cta. Cte.</option>
+            <option value="pagado" ${commFilter.payment === 'pagado' ? 'selected' : ''}>Solo Pagados</option>
+            <option value="cuenta_corriente" ${commFilter.payment === 'cuenta_corriente' ? 'selected' : ''}>Solo Cuenta Corriente</option>
           </select>
         ` : ''}
-        <select onchange="commFilter.locality=this.value;commercialPage()">
-          <option value="all">Todas las localidades</option>
-          ${localities.map(l => `<option value="${escapeHtml(l)}" ${commFilter.locality === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
-        </select>
-        <select onchange="commFilter.payment=this.value;commercialPage()">
-          <option value="all" ${commFilter.payment === 'all' ? 'selected' : ''}>Todos los estados de pago</option>
-          <option value="pendiente" ${commFilter.payment === 'pendiente' ? 'selected' : ''}>Pendiente de pago</option>
-          <option value="pagado" ${commFilter.payment === 'pagado' ? 'selected' : ''}>Pagado</option>
-          <option value="cuenta_corriente" ${commFilter.payment === 'cuenta_corriente' ? 'selected' : ''}>Cuenta corriente</option>
-        </select>
       </div>
+
+      <!-- MULTI-SELECCIÓN DE LOCALIDADES (IGUAL QUE TOTALES) -->
+      <div class="notice" style="margin:0 0 8px;padding:8px 10px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+          <b style="font-size:12.5px">📍 Filtrar por Localidades (podés tildar varias):</b>
+          ${selectedLocKeySet.size > 0
+            ? `<div style="display:flex;align-items:center;gap:6px"><span class="pill entregado">${selectedLocKeySet.size} tildada${selectedLocKeySet.size === 1 ? '' : 's'}</span><button type="button" class="btn" style="padding:3px 8px;font-size:11px" onclick="clearCommLocalities()">Ver todas (${allLocEntries.length})</button></div>`
+            : `<span class="pill confirmado">Todas las localidades (${allLocEntries.length})</span>`}
+        </div>
+        ${allLocEntries.length ? `
+          <div style="display:flex;flex-wrap:wrap;gap:5px">
+            ${allLocEntries.map(loc => {
+              const checked = selectedLocKeySet.has(loc.key);
+              const safeLoc = JSON.stringify(loc.label).replace(/"/g, '&quot;');
+              return `
+                <label style="margin:0;display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:999px;cursor:pointer;font-size:12px;font-weight:700;user-select:none;border:1.5px solid ${checked ? '#276749' : '#cbd5e1'};background:${checked ? '#dcebe1' : '#fff'};color:${checked ? '#14532d' : '#1e293b'}">
+                  <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleCommLocality(${safeLoc})" style="width:16px;height:16px;margin:0;accent-color:#276749;cursor:pointer">
+                  <span>${escapeHtml(loc.label)}</span>
+                  <span style="font-size:11px;font-weight:600;color:${checked ? '#166534' : '#64748b'}">(${loc.count})</span>
+                </label>
+              `;
+            }).join('')}
+          </div>
+        ` : `<div class="muted" style="font-size:12px">No hay pedidos en esta vista.</div>`}
+      </div>
+
+      ${isOwnerRole ? `
+        <!-- 4 NOMBRES DE VENDEDORES (SOLO DUEÑOS) -->
+        <div style="margin-top:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+            <b style="font-size:12.5px;color:#1e293b">👥 Tocá un vendedor para desplegar y ver sus pedidos abajo:</b>
+            <button type="button" class="btn ${commFilter.expandedSeller === '__all__' ? 'primary' : ''}" style="padding:4px 10px;font-size:11.5px" onclick="selectCommSellerCard('__all__')">
+              ${commFilter.expandedSeller === '__all__' ? '✓ Viendo todos' : `Ver todos (${filtered.length})`}
+            </button>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:7px">
+            ${fourSellerCards.map(sc => {
+              const isSel = commFilter.expandedSeller === sc.key;
+              const safeK = JSON.stringify(sc.key).replace(/"/g, '&quot;');
+              return `
+                <button type="button" class="btn ${isSel ? 'primary' : ''}" style="padding:10px 10px;display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;${isSel ? 'background:#992626!important;border-color:#7c1d1d!important;color:#fff!important' : 'background:#fff;border:1.5px solid #94a3b8'}" onclick="selectCommSellerCard(${safeK})">
+                  <div style="display:flex;justify-content:space-between;width:100%;align-items:center;gap:4px">
+                    <b style="font-size:14px">${escapeHtml(sc.displayLabel)}</b>
+                    <span class="pill" style="font-size:11px;padding:1px 6px;${isSel ? 'background:#fff;color:#992626;border-color:#fff' : ''}">${sc.count}</span>
+                  </div>
+                  <small style="font-size:11px;opacity:.9">${sc.count ? cash(sc.total) + ' · Tocá para ver ▾' : 'Sin pedidos acá'}</small>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      ` : ''}
     </div>
 
     <div id="comm-orders-results">
-    ${activeSellerGroups.length ? activeSellerGroups.map(grp => {
+    ${isOwnerRole && !shownSellerGroups.length && filtered.length > 0 && !commFilter.expandedSeller ? `
+      <div class="card" style="text-align:center;padding:18px;border:1.5px dashed #94a3b8">
+        <div style="font-size:14px;font-weight:800;color:#1e293b">Tocá uno de los 4 nombres arriba (Mónica, Potchka, Tadeo o Lautaro) para desplegar sus pedidos</div>
+        <div class="muted" style="margin-top:4px">O tocá <b>"Ver todos (${filtered.length})"</b> para desplegar todos juntos.</div>
+      </div>
+    ` : ''}
+    ${shownSellerGroups.length ? shownSellerGroups.map(grp => {
       const grpTotal = grp.orders.reduce((s, o) => s + (Number(o.total_amount) || 0), 0);
       const grpPaidBk = computePaidBreakdownByMethod(grp.orders);
       const grpPaid = grpPaidBk.totalPaid;
@@ -8489,7 +8690,7 @@ function renderCommercialOrdersTab() {
       const showSellerStatsBar = isOwnerRole || isMySellerBlock;
 
       return `
-        <div class="card" style="margin:18px 0;border:2px solid #992626;padding:0;overflow:hidden">
+        <div id="comm-seller-sec-${escapeHtml(String(grp.key || '').replace(/[^a-z0-9]/g, '_'))}" class="card" style="margin:14px 0;border:2px solid #992626;padding:0;overflow:hidden">
           <div style="background:#27303f;color:#f1f5f9;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;border-bottom:2px solid #992626">
             <div>
               <span class="pill confirmado" style="background:#992626;color:#fff;border-color:#b83232;margin-right:6px">VIAJANTE</span>
@@ -8672,7 +8873,7 @@ function renderCommercialOrdersTab() {
           </div>
         </div>
       `;
-    }).join('') : `<div class="card"><p class="muted" style="margin:0">No se encontraron pedidos con esos filtros.</p></div>`}
+    }).join('') : (isOwnerRole && !commFilter.expandedSeller && filtered.length > 0 ? '' : `<div class="card"><p class="muted" style="margin:0">No se encontraron pedidos con esos filtros.</p></div>`)}
     </div>
   `;
 }
@@ -9129,7 +9330,14 @@ function logisticsClientOptions() {
   return Array.from(v).sort((a, b) => a.localeCompare(b, 'es')).map(s => '<option value="' + escapeHtml(s) + '"></option>').join('');
 }
 
-// Convierte únicamente los pedidos que fueron enviados explícitamente con "Pasar a Totales" (o.in_totals === true) en ítems de Totales
+function formatTotalsClientLabel(name, lines = [], cliObj = null) {
+  const rawName = String(name || 'Sin cliente').trim();
+  const sellerName = lines?.[0]?.seller_name || cliObj?.seller_name || '';
+  const tag = sellerInitialTag(sellerName);
+  return tag && !rawName.endsWith(tag) ? `${rawName} ${tag}` : rawName;
+}
+
+// Convierte únicamente los pedidos que están en Totales (o.in_totals === true) en ítems de Totales
 function getAutoTotalsFromSalesOrders(locFilter = 'all', sellerFilter = 'all') {
   const isViajante = user?.role === 'Viajante';
   const selectedLocs = Array.isArray(locFilter)
@@ -9164,6 +9372,7 @@ function getAutoTotalsFromSalesOrders(locFilter = 'all', sellerFilter = 'all') {
         unit_price: Number(l.unit_price) || 0,
         subtotal: Number(l.subtotal) || 0,
         client: o.client_name || 'Sin cliente',
+        seller_name: o.seller_name || '',
         dest: formatLocalityDisplay(o.locality || 'GENERAL'),
         order_id: o.id,
         order_date: o.created_at,
@@ -9183,6 +9392,7 @@ function getAutoTotalsFromSalesOrders(locFilter = 'all', sellerFilter = 'all') {
     sheetDate: (validOrders[0]?.created_at ? new Date(validOrders[0].created_at) : new Date()).toLocaleString('es-AR'),
     sheetBy: sellerFilter !== 'all' ? sellerFilter : (user?.name || 'Todos'),
     items: lines,
+    orders: validOrders,
     ordersCount: validOrders.length
   };
 }
@@ -9265,8 +9475,10 @@ function buildTotalsClientFinancialRows(items, sheetDateRaw) {
       cuenta = rEfect > 0 ? rEfect : 0;
     }
 
+    const displayCliName = formatTotalsClientLabel(g.name, g.lines, latestOrder ? { seller_name: latestOrder.seller_name } : cliObj);
     return {
-      clientName: g.name,
+      clientName: displayCliName,
+      rawClientName: g.name,
       dateStr: orderDateStr,
       rEfect,
       rTrans,
@@ -9378,10 +9590,11 @@ function logisticsClientDetails(items, allowRemove) {
         <tbody>
           ${groups.map(g => {
             const cliObj = (db.clients || []).find(c => String(c.name || '').trim().toLocaleLowerCase('es-AR') === String(g.name || '').trim().toLocaleLowerCase('es-AR'));
+            const dispName = formatTotalsClientLabel(g.name, g.lines, cliObj);
             return `
               <tr>
                 <td>
-                  <b>${escapeHtml(g.name)}</b>
+                  <b>${escapeHtml(dispName)}</b>
                   ${cliObj?.notes ? `<div><span class="access-note-badge">${escapeHtml(cliObj.notes)}</span></div>` : ''}
                   ${cliObj?.delivery_notes ? `<div><span class="access-note-badge" style="background:#dcebe1;border-color:#7fb093;color:#1e5638">${escapeHtml(cliObj.delivery_notes)}</span></div>` : ''}
                 </td>
@@ -9491,18 +9704,18 @@ function totalsPage() {
     `;
   }).join('');
 
-  $('content').innerHTML = `
+  setContentKeepingScroll(`
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
         <div>
-          <h2 style="margin:0">Planilla de Totales (Pedidos pasados a Totales: ${autoData.ordersCount})</h2>
+          <h2 style="margin:0">Planilla de Totales (Pedidos en Totales: ${autoData.ordersCount})</h2>
           <p class="muted" style="margin:2px 0 0">
-            No se carga sola: acá solo entran los pedidos donde tocaste <b>"Pasar a Totales"</b> desde la sección <b>Pedidos y precios</b>.
-            ${pendingToPassCount > 0 ? ` Hay <b>${pendingToPassCount}</b> pedido(s) en Pedidos esperando pasar a Totales.` : ''}
+            Cada <b>nuevo pedido</b> entra automáticamente acá (salvo Limpishop). Al lado de cada cliente ves la inicial del vendedor: <b>(P)</b> Potchka · <b>(M)</b> Mónica · <b>(T)</b> Tadeo · <b>(L)</b> Laucha. Cuando se marca Pagado o Cuenta Corriente pasa derecho al Historial.
           </p>
         </div>
         <div class="actions">
-          <button class="btn" onclick="commTab='orders';go('commercial')">Ir a Pedidos a seleccionar (${pendingToPassCount})</button>
+          <button class="btn" onclick="commTab='orders';go('commercial')">Ir a Pedidos (${pendingToPassCount})</button>
+          <button class="btn primary big-btn" style="background:#27303f!important;border-color:#1e293b!important" ${!autoData.orders.length ? 'disabled style="opacity:.4"' : ''} onclick="printAllTotalsRemitos()">🖨️ Imprimir Remitos (${autoData.orders.length})</button>
           <button class="btn primary big-btn" ${!autoData.items.length ? 'disabled style="opacity:.4"' : ''} onclick="printTotalsSheet('auto')">Imprimir totales (Hoja A4 / PDF)</button>
           <button class="btn big-btn" ${!autoData.items.length ? 'disabled style="opacity:.4"' : ''} onclick="exportTotalsExcel('auto')">Descargar Excel (.xlsx)</button>
           <button class="btn danger big-btn" ${(!autoData.items.length && !(db.totals || []).length) ? 'disabled style="opacity:.4"' : ''} onclick="clearAllTotalsConfirm()">Vaciar Totales</button>
@@ -9585,7 +9798,7 @@ function totalsPage() {
         ${saved}
       </div>
     ` : ''}
-  `;
+  `);
   drawTotals();
 }
 
@@ -9718,12 +9931,13 @@ function printTotalsSheet(targetId) {
       <tbody>
         ${clientGroups.map(g => {
           const cliObj = (db.clients || []).find(c => String(c.name || '').trim().toLocaleLowerCase('es-AR') === String(g.name || '').trim().toLocaleLowerCase('es-AR'));
+          const dispName = formatTotalsClientLabel(g.name, g.lines, cliObj);
           const joinedItems = (g.lines || []).map(l => `<b>${n(l.qty)} ${escapeHtml(l.presentation)}</b> ${escapeHtml(l.name)}`).join(' &nbsp;·&nbsp; ');
           const extraNotes = [cliObj?.notes, cliObj?.delivery_notes].filter(Boolean).join(' · ');
           return `
             <tr>
               <td>
-                <b>${escapeHtml(g.name)}</b>
+                <b>${escapeHtml(dispName)}</b>
                 ${extraNotes ? `<div style="font-size:10.5px;color:#333">[${escapeHtml(extraNotes)}]</div>` : ''}
               </td>
               <td>${joinedItems}</td>
@@ -9918,8 +10132,9 @@ async function exportTotalsExcel(targetId) {
       clientSum += Math.round(qty * unitPrice * 100) / 100;
       parts.push(`${qty} ${l.presentation} ${l.name}`);
     }
+    const dispNameEx = formatTotalsClientLabel(g.name, g.lines, typeof cliObj === 'object' ? cliObj : null);
     const itemRow = ws.addRow([
-      g.name,
+      dispNameEx,
       parts.join('  ·  '),
       '',
       '',
@@ -10752,6 +10967,29 @@ function mobileStockPage(onlyBody = false) {
           `;
         }).join('')}
       </div>
+
+      ${isOwner ? (() => {
+        const monQty = allStock.filter(x => matchesSellerName(x.loaded_by, 'Mónica')).reduce((s, x) => s + (Number(x.qty) || 0), 0);
+        const potQty = allStock.filter(x => matchesSellerName(x.loaded_by, 'Potchka')).reduce((s, x) => s + (Number(x.qty) || 0), 0);
+        return `
+          <div style="margin-top:10px;padding:9px 12px;background:#fef2f2;border:1.5px solid #dc2626;border-radius:8px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div style="font-size:12.5px;font-weight:800;color:#991b1b">👑 Control de Dueño · Vaciar cargas de camionetas:</div>
+            <div class="actions">
+              <button type="button" class="btn danger" ${monQty === 0 ? 'disabled style="opacity:.45"' : ''} onclick="clearVehicleMobileStock('all','todas las camionetas','Mónica')">
+                🧹 Vaciar carga de Mónica (${n(monQty)})
+              </button>
+              <button type="button" class="btn danger" ${potQty === 0 ? 'disabled style="opacity:.45"' : ''} onclick="clearVehicleMobileStock('all','todas las camionetas','Potchka')">
+                🧹 Vaciar carga de Potchka (${n(potQty)})
+              </button>
+              ${totalBultosVeh > 0 ? `
+                <button type="button" class="btn danger" onclick="clearVehicleMobileStock('${escapeHtml(curVeh.key)}','${escapeHtml(curVeh.name)}','')">
+                  🧹 Vaciar TODA ${escapeHtml(curVeh.name)} (${n(totalBultosVeh)})
+                </button>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      })() : ''}
     </div>
 
     <div class="card" style="padding:10px 12px">
@@ -10816,7 +11054,7 @@ function mobileStockPage(onlyBody = false) {
     </div>
   `;
   if (onlyBody && updateContainersFromHtml(['mobile-stock-loaders-wrap'], html)) return;
-  $('content').innerHTML = html;
+  setContentKeepingScroll(html);
 }
 
 function openLoadVehicleModal(preselectKey = null, preselectLoader = '') {
@@ -11705,13 +11943,22 @@ function renderMobileSaleOrderModal(onlyIds = null) {
             </div>
 
             ${st.paymentMode === 'mitad' ? `
-              <div class="grid" style="grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
-                <label style="margin:0">Pagó en Efectivo ($)
-                  <input type="number" id="ms-mitad-ef" min="0" step="0.01" value="${escapeHtml(st.mitadCash)}" placeholder="Ej. ${Math.round(totalEf / 2)}" oninput="mobileDeductDraft.mitadCash=this.value;const ef=Math.max(0,Math.min(${totalEf},Number(this.value)||0));const tr=Math.round(Math.max(0,${totalEf}-ef)*1.10*100)/100;mobileDeductDraft.mitadTransf=String(tr);if($('ms-mitad-tr'))$('ms-mitad-tr').value=tr;">
-                </label>
-                <label style="margin:0">Diferencia por Transferencia (+10% recargo)
-                  <input type="number" id="ms-mitad-tr" min="0" step="0.01" value="${escapeHtml(st.mitadTransf)}" oninput="mobileDeductDraft.mitadTransf=this.value">
-                </label>
+              <div style="margin-top:8px;padding:8px 10px;background:#ebe1e1;border:1.5px solid #992626;border-radius:6px">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+                  <b style="font-size:12px;color:#821c1c">Mitad y mitad (sin tilde = precio efectivo):</b>
+                  <label style="margin:0;display:inline-flex;align-items:center;gap:5px;padding:3px 8px;background:#fff;border:1.5px solid #992626;border-radius:6px;font-size:12px;font-weight:800;color:#821c1c;cursor:pointer">
+                    <input type="checkbox" id="ms-mitad-10" ${st.mitadAdd10 ? 'checked' : ''} onchange="mobileDeductDraft.mitadAdd10=this.checked;const ef=Math.max(0,Math.min(${totalEf},Number($('ms-mitad-ef')?.value||mobileDeductDraft.mitadCash)||0));const mult=this.checked?1.10:1.00;const tr=Math.round(Math.max(0,${totalEf}-ef)*mult*100)/100;mobileDeductDraft.mitadTransf=String(tr);if($('ms-mitad-tr'))$('ms-mitad-tr').value=tr;" style="width:16px;height:16px;margin:0;accent-color:#992626">
+                    <span>10% (sumar +10% a la otra mitad)</span>
+                  </label>
+                </div>
+                <div class="grid" style="grid-template-columns:1fr 1fr;gap:8px">
+                  <label style="margin:0">Pagó en Efectivo ($)
+                    <input type="number" id="ms-mitad-ef" min="0" step="0.01" value="${escapeHtml(st.mitadCash)}" placeholder="Ej. ${Math.round(totalEf / 2)}" oninput="mobileDeductDraft.mitadCash=this.value;const ef=Math.max(0,Math.min(${totalEf},Number(this.value)||0));const mult=mobileDeductDraft.mitadAdd10?1.10:1.00;const tr=Math.round(Math.max(0,${totalEf}-ef)*mult*100)/100;mobileDeductDraft.mitadTransf=String(tr);if($('ms-mitad-tr'))$('ms-mitad-tr').value=tr;">
+                  </label>
+                  <label style="margin:0">Otra mitad · Transferencia ($)
+                    <input type="number" id="ms-mitad-tr" min="0" step="0.01" value="${escapeHtml(st.mitadTransf)}" oninput="mobileDeductDraft.mitadTransf=this.value">
+                  </label>
+                </div>
               </div>
             ` : ''}
 
@@ -12485,7 +12732,8 @@ function buildOrderRemitoHtml(order) {
       <option value="transf" ${initialPriceMode === 'transf' ? 'selected' : ''}>Transferencia (+10% recargo)</option>
     </select>
     <button class="btn" onclick="addBlankRow()">+ Fila vacía</button>
-    <button class="btn primary" onclick="window.print()">Imprimir Remito A4 / Guardar PDF</button>
+    <button class="btn good" onclick="shareCurrentRemito()">📲 Compartir</button>
+    <button class="btn primary" onclick="window.print()">🖨️ Imprimir Remito A4 / Guardar PDF</button>
   </div>
 </div>
 
@@ -12676,29 +12924,122 @@ function fitRemitoToOneA4() {
 function recalcRemito() { renderRows(); }
 function addBlankRow() { remitoRows.push({ code: '', name: '', pres: '', qty: '', basePrice: '' }); renderRows(); }
 function deleteRow(idx) { remitoRows.splice(idx, 1); renderRows(); }
+function shareCurrentRemito() {
+  const mode = document.getElementById('price-mode')?.value || 'promo';
+  const mult = mode === 'transf' ? 1.10 : 1;
+  const linesTxt = remitoRows
+    .filter(r => r.name && Number(r.qty) > 0)
+    .map(r => {
+      const q = Number(r.qty) || 0;
+      const u = Math.round((Number(r.basePrice) || 0) * mult * 100) / 100;
+      return '• ' + q + ' ' + (r.pres || 'u.') + ' ' + r.name + (u > 0 ? ' — ' + fmtMoney(q * u) : '');
+    }).join('\\n');
+  const ef = document.getElementById('tot-efectivo')?.textContent || '';
+  const tr = document.getElementById('tot-transferencia')?.textContent || '';
+  const txt = '🧾 *REMITO X ${escAttr(compNum)} · PLÁSTICOS DEL NEA*\\n' +
+    'Cliente: *${escAttr(order.client_name || 'Cliente')}* (${escAttr(order.locality || 'S/L')})\\n' +
+    'Fecha: ${escAttr(fechaStr)}\\n\\n' + linesTxt +
+    '\\n\\n💵 Efectivo: *' + ef + '*\\n🏦 Transferencia (+10%): *' + tr + '*';
+  if (navigator.share) {
+    navigator.share({ title: 'Remito X ${escAttr(compNum)}', text: txt }).catch(function(){});
+  } else {
+    window.open('https://wa.me/?text=' + encodeURIComponent(txt), '_blank');
+  }
+}
 renderRows();
 fitRemitoToOneA4();
 window.addEventListener('beforeprint', fitRemitoToOneA4);
-setTimeout(function() {
-  fitRemitoToOneA4();
-  try { window.focus(); window.print(); } catch (e) {}
-}, 400);
 <\/script>
 </body>
 </html>`;
 }
 
+function buildOrderRemitoShareText(order) {
+  const cliObj = (db.clients || []).find(c => c.id === order.client_id)
+    || (db.clients || []).find(c => String(c.name || '').trim().toLowerCase() === String(order.client_name || '').trim().toLowerCase())
+    || null;
+  const compNum = '0001-' + String(order.order_number || 1).padStart(8, '0');
+  const fechaStr = order.created_at ? new Date(order.created_at).toLocaleDateString('es-AR') : new Date().toLocaleDateString('es-AR');
+  let totBase = 0;
+  let totQty = 0;
+  const linesTxt = (order.lines || []).map(l => {
+    const qty = Number(l.qty) || 0;
+    const prod = (db.products || []).find(p => p.codigo === l.code);
+    const calcPrice = prod ? (Number(getProductPrice(prod, cliObj, l.presentation)) || 0) : 0;
+    const uPrice = calcPrice > 0 ? calcPrice : (Number(l.unit_price) || 0);
+    const sub = Math.round(qty * uPrice * 100) / 100;
+    totQty += qty;
+    totBase += sub;
+    return `• ${n(qty)} ${l.presentation || 'u.'} ${l.name || l.code}${sub > 0 ? ` — ${cash(sub)}` : ''}`;
+  }).join('\n');
+  const finalBase = totBase > 0 ? Math.round(totBase * 100) / 100 : (Number(order.total_amount) || 0);
+  const finalTransf = Math.round(finalBase * 1.10 * 100) / 100;
+  return [
+    `🧾 *REMITO X ${compNum} · PLÁSTICOS DEL NEA*`,
+    `👤 Cliente: *${order.client_name || 'Cliente'}* (${order.locality || 'S/L'})`,
+    `📅 Fecha: ${fechaStr}${order.seller_name ? ` · Vendedor: ${order.seller_name}` : ''}`,
+    ``,
+    linesTxt || '• (Sin ítems)',
+    ``,
+    `📦 Cantidad total: *${n(totQty)} bulto${totQty === 1 ? '' : 's'}*`,
+    finalBase > 0 ? `💵 Total Efectivo: *${cash(finalBase)}*` : '',
+    finalBase > 0 ? `🏦 Total Transferencia (+10%): *${cash(finalTransf)}*` : '',
+    order.notes ? `📝 Obs.: ${order.notes}` : ''
+  ].filter(Boolean).join('\n');
+}
+
 function openOrderRemito(orderId) {
   const order = (db.sales_orders || []).find(o => o.id === orderId);
   if (!order) return toast('Pedido no encontrado');
-  const htmlStr = buildOrderRemitoHtml(order);
+  const safeId = JSON.stringify(order.id).replace(/"/g, '&quot;');
+  const totalPkgs = (order.lines || []).reduce((s, l) => s + (Number(l.qty) || 0), 0);
+  $('modal-root').innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="text-align:left;max-width:440px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+          <h2 style="margin:0">🧾 Remito X · Pedido #${order.order_number || ''}</h2>
+          <button type="button" class="btn" onclick="closeModal()">✕</button>
+        </div>
+        <p class="muted" style="margin:0 0 14px">
+          <b>${escapeHtml(order.client_name || 'Cliente')}</b> (${escapeHtml(order.locality || 'S/L')}) · ${n(totalPkgs)} bulto${totalPkgs === 1 ? '' : 's'} · <b>${cash(order.total_amount)}</b>
+        </p>
+        <div class="grid" style="grid-template-columns:1fr;gap:9px">
+          <button type="button" class="btn primary big-btn" style="background:#276749!important;border-color:#22543d!important;padding:13px" onclick="closeModal();shareOrderRemito(${safeId})">
+            📲 Compartir Remito (WhatsApp / Enviar)
+          </button>
+          <button type="button" class="btn primary big-btn" style="background:#27303f!important;border-color:#1e293b!important;padding:13px" onclick="closeModal();openOrderRemitoPrint(${safeId}, true)">
+            🖨️ Imprimir Remito A4 / Guardar PDF
+          </button>
+          <button type="button" class="btn big-btn" onclick="closeModal();openOrderRemitoPrint(${safeId}, false)">
+            ✎ Ver / Editar Remito antes de imprimir
+          </button>
+          <button type="button" class="btn big-btn" onclick="closeModal()">Cancelar</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+async function shareOrderRemito(orderId) {
+  const order = (db.sales_orders || []).find(o => o.id === orderId);
+  if (!order) return toast('Pedido no encontrado');
+  const txt = buildOrderRemitoShareText(order);
+  await shareTextOrWhatsapp(`Remito X #${order.order_number || ''} · ${order.client_name || ''}`, txt);
+}
+
+function openOrderRemitoPrint(orderId, autoPrint = true) {
+  const order = (db.sales_orders || []).find(o => o.id === orderId);
+  if (!order) return toast('Pedido no encontrado');
+  let htmlStr = buildOrderRemitoHtml(order);
+  if (autoPrint) {
+    htmlStr = htmlStr.replace('window.addEventListener(\'beforeprint\', fitRemitoToOneA4);', 'window.addEventListener(\'beforeprint\', fitRemitoToOneA4); setTimeout(function(){ fitRemitoToOneA4(); try{ window.focus(); window.print(); }catch(e){} }, 350);');
+  }
   const w = window.open('', '_blank');
   if (w && w.document) {
     w.document.open();
     w.document.write(htmlStr);
     w.document.close();
   } else {
-    // Fallback si el navegador bloqueó ventanas emergentes: descargar archivo HTML imprimible
     const blob = new Blob([htmlStr], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -12707,6 +13048,186 @@ function openOrderRemito(orderId) {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
     toast('Remito descargado (habilitá ventanas emergentes para abrirlo directo)');
+  }
+}
+
+function printAllTotalsRemitos() {
+  const isViajante = user?.role === 'Viajante';
+  const autoData = getAutoTotalsFromSalesOrders(totalsFilter.localities, isViajante ? user.name : totalsFilter.seller);
+  const orders = autoData.orders || [];
+  if (!orders.length) return toast('No hay pedidos en Totales para imprimir remitos');
+
+  const logoSrc = brandLogos.nea || '';
+  const fmtMoneyStatic = v => '$ ' + Number(v || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  const sheetsHtml = orders.map((order, idx) => {
+    const cliObj = (db.clients || []).find(c => c.id === order.client_id)
+      || (db.clients || []).find(c => String(c.name || '').trim().toLowerCase() === String(order.client_name || '').trim().toLowerCase())
+      || null;
+    const isLista = String(cliObj?.price_tier || '').toLowerCase() === 'lista';
+    const compNum = '0001-' + String(order.order_number || (idx + 1)).padStart(8, '0');
+    const fechaStr = order.created_at ? new Date(order.created_at).toLocaleDateString('es-AR') : new Date().toLocaleDateString('es-AR');
+    const sTag = sellerInitialTag(order.seller_name || cliObj?.seller_name || '');
+
+    let totBase = 0;
+    let totQty = 0;
+    const rows = (order.lines || []).map(l => {
+      const prod = (db.products || []).find(p => p.codigo === l.code);
+      const qty = Number(l.qty) || 0;
+      const calcP = prod ? (Number(getProductPrice(prod, cliObj, l.presentation)) || 0) : 0;
+      const uPrice = calcP > 0 ? calcP : (Number(l.unit_price) || 0);
+      const sub = Math.round(qty * uPrice * 100) / 100;
+      totQty += qty;
+      totBase += sub;
+      return { code: l.code || '', name: l.name || l.code || '', pres: l.presentation || 'unidad', qty, uPrice, sub };
+    });
+    while (rows.length < 10) rows.push({ code: '', name: '', pres: '', qty: 0, uPrice: 0, sub: 0 });
+    totBase = Math.round((totBase > 0 ? totBase : (Number(order.total_amount) || 0)) * 100) / 100;
+    const totTransf = Math.round(totBase * 1.10 * 100) / 100;
+
+    return `
+      <div class="sheet" style="${idx < orders.length - 1 ? 'page-break-after:always;break-after:page;' : ''}">
+        <div class="remito-box">
+          <div class="header-grid">
+            <div class="header-left">
+              ${logoSrc ? `<img src="${logoSrc}" alt="Plásticos del NEA">` : '<div style="font-size:20px;font-weight:900">PLÁSTICOS DEL NEA</div>'}
+              <div class="company-sub">Fabricantes de envases, refrigerante y agua destilada, distribuidores de productos Walker</div>
+            </div>
+            <div class="header-center">
+              <div class="x-letter">X</div>
+              <div class="x-legend">Documento no válido como factura</div>
+            </div>
+            <div class="header-right">
+              <div class="doc-title">REMITO DE ENTREGA</div>
+              <div class="doc-row"><b>N° Comprobante:</b><span style="font-size:15px;font-weight:900">${escapeHtml(compNum)}</span></div>
+              <div class="doc-row"><b>Fecha:</b><span>${escapeHtml(fechaStr)}</span></div>
+              <div class="doc-row"><b>Vendedor:</b><span>${escapeHtml(order.seller_name || '—')} ${escapeHtml(sTag)}</span></div>
+            </div>
+          </div>
+          <div class="meta-grid">
+            <div class="meta-col">
+              <div class="meta-line"><b>Cliente:</b><span>${escapeHtml(order.client_name || 'Cliente')} ${escapeHtml(sTag)}</span></div>
+              <div class="meta-line"><b>Domicilio:</b><span>${escapeHtml(cliObj?.address || '')}</span></div>
+              <div class="meta-line"><b>Localidad:</b><span>${escapeHtml(order.locality || cliObj?.locality || '')}</span></div>
+            </div>
+            <div class="meta-col">
+              <div class="meta-line"><b>Teléfono:</b><span>${escapeHtml(cliObj?.phone || '')}</span></div>
+              <div class="meta-line"><b>Lista:</b><span>${isLista ? 'Precio de Lista' : 'Precio Promoción'}</span></div>
+              <div class="meta-line"><b>Pedido #:</b><span>${escapeHtml(String(order.order_number || ''))}</span></div>
+            </div>
+          </div>
+          <table class="items-table">
+            <thead>
+              <tr>
+                <th style="width:12%">Código</th>
+                <th style="width:42%">Denominación / Producto</th>
+                <th style="width:12%">Pres.</th>
+                <th style="width:10%">Cant.</th>
+                <th style="width:12%">Precio Unit.</th>
+                <th style="width:12%">Subtotal</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map(r => `
+                <tr>
+                  <td class="center-col">${escapeHtml(r.code)}</td>
+                  <td>${escapeHtml(r.name)}</td>
+                  <td class="center-col">${escapeHtml(r.pres)}</td>
+                  <td class="center-col">${r.qty > 0 ? n(r.qty) : ''}</td>
+                  <td class="num-col">${r.uPrice > 0 ? fmtMoneyStatic(r.uPrice) : ''}</td>
+                  <td class="num-col" style="font-weight:800">${r.sub > 0 ? fmtMoneyStatic(r.sub) : ''}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+          <div class="obs-bar"><b>Observaciones:</b> <span>${escapeHtml(order.notes || cliObj?.delivery_notes || '')}</span></div>
+          <div class="totals-bar">
+            <div class="tot-box"><small>TOTAL EFECTIVO</small><strong>${fmtMoneyStatic(totBase)}</strong></div>
+            <div class="tot-box"><small>TOTAL TRANSFERENCIA (+10%)</small><strong>${fmtMoneyStatic(totTransf)}</strong></div>
+            <div class="tot-box"><small>TOTAL COMPROBANTE</small><strong style="font-size:18px">${fmtMoneyStatic(totBase)}</strong></div>
+          </div>
+          <div class="signatures-grid">
+            <div class="sig-stamp-box"><div class="sig-stamp-title">ENTREGA / REPARTIDOR</div><div style="font-size:11px;color:#333;margin-top:28px">Entregué conforme (Plásticos del NEA)</div></div>
+            <div class="sig-stamp-box"><div class="sig-stamp-title">RECEPCIÓN CLIENTE</div><div style="font-size:11px;color:#333;margin-top:28px">Recibí conforme la mercadería detallada</div></div>
+          </div>
+          <table class="bottom-sign-table">
+            <thead><tr><th style="width:24%">Firma</th><th style="width:32%">Aclaración</th><th style="width:20%">Cantidad total</th><th style="width:24%">Precio total</th></tr></thead>
+            <tbody><tr><td>………………………………</td><td>………………………………………………</td><td>${n(totQty)} bulto${totQty === 1 ? '' : 's'}</td><td>${fmtMoneyStatic(totBase)}</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  const fullDoc = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Remitos de Totales (${orders.length}) · Plásticos del NEA</title><style>
+    :root{font-family:Calibri,"Segoe UI",Arial,sans-serif;color:#000;background:#dce2e9}
+    *{box-sizing:border-box}
+    body{margin:0;padding:14px;background:#dce2e9;color:#000}
+    .toolbar{max-width:210mm;margin:0 auto 14px;background:#27303f;color:#fff;padding:10px 14px;border-radius:8px;border-bottom:3px solid #992626;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+    .btn{border:1.5px solid #7c1d1d;border-radius:6px;padding:8px 14px;background:#992626;color:#fff;font-weight:800;font-size:13px;cursor:pointer}
+    .sheet{width:210mm;margin:0 auto 16px;background:#fff;padding:7mm 9mm;box-shadow:0 6px 20px rgba(0,0,0,.15)}
+    .remito-box{border:2px solid #000;width:100%}
+    .header-grid{display:grid;grid-template-columns:1fr 54px 1fr;border-bottom:2px solid #000}
+    .header-left{padding:8px 10px;display:flex;flex-direction:column;justify-content:center;gap:3px}
+    .header-left img{max-width:190px;max-height:50px;object-fit:cover;object-position:top center;clip-path:inset(0 0 14% 0);margin-bottom:-4px}
+    .header-left .company-sub{font-size:11.5px;font-weight:700;line-height:1.25}
+    .header-center{border-left:2px solid #000;border-right:2px solid #000;display:flex;flex-direction:column;align-items:center;padding-top:5px;text-align:center;background:#f8fafc}
+    .header-center .x-letter{font-size:26px;font-weight:900;border:2px solid #000;width:34px;height:34px;display:flex;align-items:center;justify-content:center;background:#fff}
+    .header-center .x-legend{font-size:7px;font-weight:700;line-height:1.1;margin-top:3px;text-transform:uppercase}
+    .header-right{padding:8px 10px;display:flex;flex-direction:column;justify-content:center;gap:3px}
+    .header-right .doc-title{font-size:17px;font-weight:900}
+    .header-right .doc-row{font-size:12px;display:flex;gap:6px}
+    .meta-grid{display:grid;grid-template-columns:1.15fr 0.85fr;border-bottom:2px solid #000;font-size:12px}
+    .meta-col{padding:6px 10px;display:grid;gap:3px}
+    .meta-col:first-child{border-right:1.5px solid #000}
+    .meta-line{display:flex;gap:6px}
+    table.items-table{width:100%;border-collapse:collapse;font-size:11.5px}
+    table.items-table th{border-bottom:2px solid #000;border-right:1px solid #000;padding:4px 6px;background:#eaeef3;font-weight:800;font-size:10.5px;text-transform:uppercase;text-align:center}
+    table.items-table th:last-child,table.items-table td:last-child{border-right:0}
+    table.items-table td{border-bottom:1px solid #000;border-right:1px solid #000;padding:3px 6px;height:21px}
+    .num-col{text-align:right}.center-col{text-align:center}
+    .obs-bar{border-top:1.5px solid #000;border-bottom:2px solid #000;padding:5px 9px;font-size:11.5px}
+    .totals-bar{display:grid;grid-template-columns:1fr 1fr 1.15fr;border-bottom:2px solid #000;background:#f4f6f9}
+    .tot-box{padding:6px 10px;border-right:1.5px solid #000;display:flex;flex-direction:column}
+    .tot-box:last-child{border-right:0;background:#eaeef3}
+    .tot-box small{font-size:10px;font-weight:800}.tot-box strong{font-size:15px;font-weight:900}
+    .signatures-grid{display:grid;grid-template-columns:1fr 1fr;border-bottom:1.5px solid #000}
+    .sig-stamp-box{padding:6px 10px;min-height:52px;border-right:1.5px solid #000;display:flex;flex-direction:column;justify-content:space-between}
+    .sig-stamp-box:last-child{border-right:0}
+    .sig-stamp-title{font-size:10px;font-weight:800;border-bottom:1px solid #000;padding-bottom:2px}
+    .bottom-sign-table{width:100%;border-collapse:collapse;font-size:11px}
+    .bottom-sign-table th{border-bottom:1px solid #000;border-right:1px solid #000;padding:4px 6px;background:#eaeef3;text-align:center;font-weight:800}
+    .bottom-sign-table th:last-child,.bottom-sign-table td:last-child{border-right:0}
+    .bottom-sign-table td{border-right:1px solid #000;padding:11px 6px 5px;text-align:center;font-weight:700}
+    @media print{
+      @page{size:A4 portrait;margin:6mm}
+      body{background:#fff!important;padding:0!important}
+      .toolbar{display:none!important}
+      .sheet{width:198mm!important;margin:0!important;padding:0!important;box-shadow:none!important}
+      .remito-box{page-break-inside:avoid!important;break-inside:avoid!important}
+    }
+  </style></head><body>
+    <div class="toolbar">
+      <div><b>REMITOS DE TOTALES (${orders.length} remito${orders.length === 1 ? '' : 's'})</b> · ${escapeHtml(autoData.sheetName)}</div>
+      <button class="btn" onclick="window.print()">🖨️ Imprimir Todos (${orders.length})</button>
+    </div>
+    ${sheetsHtml}
+    <script>setTimeout(function(){ try{ window.focus(); window.print(); }catch(e){} }, 350);<\/script>
+  </body></html>`;
+
+  const w = window.open('', '_blank');
+  if (w && w.document) {
+    w.document.open();
+    w.document.write(fullDoc);
+    w.document.close();
+  } else {
+    const printEl = $('print-sheet');
+    if (printEl) {
+      printEl.innerHTML = sheetsHtml;
+      window.print();
+    } else {
+      toast('Habilitá ventanas emergentes para imprimir todos los remitos');
+    }
   }
 }
 
@@ -12761,6 +13282,21 @@ function rendicionPage() {
     paidByWeek.get(bucket.key).push({ order: o, payDate, comm: computeOrderCommission(o) });
   }
 
+  // Ubicar cada gasto en su semana según travel_date (mediodía ART para no caer en borde de corte)
+  const visibleExpenses = (db.rendicion_expenses || []).filter(ex => {
+    if (ex.deleted) return false;
+    if (isViajanteRole) return ex.seller_id === user.id || matchesSellerName(ex.seller_name, user.name);
+    return true;
+  });
+  const expensesByWeek = new Map();
+  for (const ex of visibleExpenses) {
+    const dtMs = ex.travel_date ? Date.parse(String(ex.travel_date).slice(0, 10) + 'T12:00:00-03:00') : Date.parse(ex.created_at || Date.now());
+    const bucket = getRendicionWeekBucket(isNaN(dtMs) ? Date.now() : dtMs);
+    addWeek(bucket);
+    if (!expensesByWeek.has(bucket.key)) expensesByWeek.set(bucket.key, []);
+    expensesByWeek.get(bucket.key).push(ex);
+  }
+
   const weeksList = Array.from(weekMap.values()).sort((a, b) => b.startMs - a.startMs);
   if (!rendicionState.weekKey || !weekMap.has(rendicionState.weekKey)) {
     rendicionState.weekKey = currentWeek.key;
@@ -12778,6 +13314,11 @@ function rendicionPage() {
     return true;
   });
 
+  const weekExpenses = (expensesByWeek.get(activeWeek.key) || [])
+    .filter(ex => !(isOwnerRole && rendicionState.seller !== 'all' && !matchesSellerName(ex.seller_name, rendicionState.seller)))
+    .slice()
+    .sort((a, b) => String(b.travel_date || '').localeCompare(String(a.travel_date || '')));
+
   // Agrupar por vendedor
   const sellerMap = new Map();
   const ensureSeller = (name) => {
@@ -12787,6 +13328,8 @@ function rendicionPage() {
       sellerMap.set(key, {
         sellerName: clean,
         entries: [],
+        expenses: [],
+        totalExpenses: 0,
         totalVentas: 0,
         walkerBase: 0,
         walkerComm: 0,
@@ -12818,6 +13361,11 @@ function rendicionPage() {
     }
     grp.totalComm += e.comm.totalComm;
   }
+  for (const ex of weekExpenses) {
+    const grp = ensureSeller(ex.seller_name);
+    grp.expenses.push(ex);
+    grp.totalExpenses = Math.round((grp.totalExpenses + (Number(ex.amount) || 0)) * 100) / 100;
+  }
 
   const sellerGroups = Array.from(sellerMap.values()).sort((a, b) => b.totalComm - a.totalComm || a.sellerName.localeCompare(b.sellerName, 'es'));
 
@@ -12825,6 +13373,7 @@ function rendicionPage() {
   const grandComm = sellerGroups.reduce((s, g) => s + g.totalComm, 0);
   const grandWalkerComm = sellerGroups.reduce((s, g) => s + g.walkerComm, 0);
   const grandOtherComm = sellerGroups.reduce((s, g) => s + g.presencialComm + g.telefonicaComm, 0);
+  const grandExpenses = Math.round(sellerGroups.reduce((s, g) => s + g.totalExpenses, 0) * 100) / 100;
 
   // Pedidos excluidos (Pendientes o Cuenta Corriente) filtrados por vendedor seleccionado
   const filteredExcluded = excludedOrders
@@ -12832,7 +13381,7 @@ function rendicionPage() {
     .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   const totalExcludedAmount = filteredExcluded.reduce((s, o) => s + (Number(o.total_amount) || 0), 0);
 
-  $('content').innerHTML = `
+  setContentKeepingScroll(`
     <div class="card" style="border-left:4px solid #276749">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
         <div>
@@ -12843,6 +13392,12 @@ function rendicionPage() {
           </p>
         </div>
         <div class="actions">
+          <button type="button" class="btn primary" style="background:#b45309!important;border-color:#92400e!important" onclick="openRendicionExpenseModal()">
+            💸 Gastos
+          </button>
+          <button type="button" class="btn primary" style="background:#276749!important;border-color:#22543d!important" onclick="shareRendicion(${isViajanteRole ? JSON.stringify(user.name).replace(/"/g, '&quot;') : 'null'})">
+            📲 ${isViajanteRole ? 'Compartir mi Rendición' : 'Compartir Rendición'}
+          </button>
           <button type="button" class="btn primary" style="background:#27303f!important;border-color:#1e293b!important" onclick="printRendicion(${isViajanteRole ? JSON.stringify(user.name).replace(/"/g, '&quot;') : 'null'})">
             🖨️ ${isViajanteRole ? 'Imprimir mi Rendición' : (rendicionState.seller !== 'all' ? `Imprimir Rendición (${escapeHtml(rendicionState.seller)})` : 'Imprimir Rendición')}
           </button>
@@ -12881,12 +13436,13 @@ function rendicionPage() {
         <strong style="color:#15803d;font-size:22px">${cash(grandComm)}</strong>
       </div>
       <div class="stat">
-        <span class="muted">Comisión NEA / Altamira (10% Pres. · 7% Tel.)</span>
+        <span class="muted">Comisión NEA / Altamira (10% · 7%) / Walker (5%)</span>
         <strong style="color:#2b6cb0">${cash(grandOtherComm)}</strong>
+        <div class="muted" style="font-size:11px;margin-top:2px">Walker 5%: <b style="color:#7c3aed">${cash(grandWalkerComm)}</b></div>
       </div>
-      <div class="stat">
-        <span class="muted">Comisión Walker (5%)</span>
-        <strong style="color:#7c3aed">${cash(grandWalkerComm)}</strong>
+      <div class="stat" style="border-top:3px solid #d97706">
+        <span class="muted">Gastos cargados (${weekExpenses.length})</span>
+        <strong style="color:#b45309">${cash(grandExpenses)}</strong>
       </div>
     </div>
 
@@ -12901,6 +13457,7 @@ function rendicionPage() {
               <div style="font-size:20px;font-weight:900;color:#15803d;margin-top:4px">${cash(g.totalComm)}</div>
               <div class="muted" style="font-size:11px;margin-top:3px">
                 Pres. 10%: <b>${cash(g.presencialComm)}</b> · Tel. 7%: <b>${cash(g.telefonicaComm)}</b> · Walker 5%: <b>${cash(g.walkerComm)}</b>
+                ${g.totalExpenses > 0 ? `<br>💸 Gastos: <b style="color:#b45309">${cash(g.totalExpenses)}</b>` : ''}
               </div>
             </div>
           `).join('')}
@@ -12916,11 +13473,15 @@ function rendicionPage() {
             <b style="font-size:17px;color:#fff">${escapeHtml(g.sellerName)}</b>
             <span style="font-size:12.5px;color:#cbd5e1;margin-left:8px">
               · ${g.entries.length} pedido(s) cobrado(s) · Total cobrado base: <b>${cash(g.totalVentas)}</b>
+              ${g.totalExpenses > 0 ? ` · 💸 Gastos: <b style="color:#fcd34d">${cash(g.totalExpenses)}</b>` : ''}
             </span>
           </div>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn" style="background:#dcfce7;color:#14532d;border-color:#86efac;font-weight:800;padding:5px 10px;font-size:12px" onclick="shareRendicion(${JSON.stringify(g.sellerName).replace(/"/g, '&quot;')})">
+              📲 Compartir
+            </button>
             <button type="button" class="btn" style="background:#fff;color:#1e293b;border-color:#cbd5e1;font-weight:800;padding:5px 10px;font-size:12px" onclick="printRendicion(${JSON.stringify(g.sellerName).replace(/"/g, '&quot;')})">
-              🖨️ Imprimir Rendición
+              🖨️ Imprimir
             </button>
             <div style="background:#1e5638;color:#fff;padding:5px 12px;border-radius:6px;font-size:16px;font-weight:900">
               GANANCIA SEMANAL: ${cash(g.totalComm)}
@@ -12995,6 +13556,39 @@ function rendicionPage() {
             </tbody>
           </table>
         </div>
+
+        <div style="padding:10px 12px;background:#fffbeb;border-top:1.5px solid #f59e0b">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+            <b style="font-size:13px;color:#92400e">💸 Gastos de viaje de ${escapeHtml(g.sellerName)} (${g.expenses.length} · Total: ${cash(g.totalExpenses)})</b>
+            <button type="button" class="btn primary" style="padding:4px 9px;font-size:11.5px;background:#b45309!important;border-color:#92400e!important" onclick="openRendicionExpenseModal(${JSON.stringify(g.sellerName).replace(/"/g, '&quot;')})">+ Cargar Gasto</button>
+          </div>
+          ${g.expenses.length ? `
+            <div class="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Fecha viaje</th>
+                    <th>Zona a la que viajó</th>
+                    <th>En qué gastó</th>
+                    <th>Monto</th>
+                    <th>Acción</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${g.expenses.map(ex => `
+                    <tr>
+                      <td><b>${escapeHtml(String(ex.travel_date || '').split('-').reverse().join('/'))}</b></td>
+                      <td>${escapeHtml(ex.zone || '')}</td>
+                      <td>${escapeHtml(ex.description || '')}</td>
+                      <td><b style="color:#b45309">${cash(ex.amount)}</b></td>
+                      <td><button type="button" class="btn danger" style="padding:3px 7px;font-size:11px" onclick="deleteRendicionExpense('${escapeHtml(ex.id)}')">Borrar</button></td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          ` : `<div class="muted" style="font-size:12px">No hay gastos cargados esta semana. Tocá <b>"+ Cargar Gasto"</b> para registrar.</div>`}
+        </div>
       </div>
     `).join('') : `
       <div class="card"><p class="muted" style="margin:0">Todavía no hay pedidos cobrados en <b>${escapeHtml(activeWeek.label)}</b>.</p></div>
@@ -13036,7 +13630,77 @@ function rendicionPage() {
         </div>
       </details>
     ` : ''}
+  `);
+}
+
+function openRendicionExpenseModal(preselectSeller = '') {
+  const isViajanteRole = user?.role === 'Viajante';
+  const todayIso = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const defSeller = isViajanteRole ? user.name : (preselectSeller || (rendicionState.seller !== 'all' ? rendicionState.seller : user?.name || 'Mónica'));
+  $('modal-root').innerHTML = `
+    <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+      <div class="modal-box" style="text-align:left;max-width:480px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+          <h2 style="margin:0;color:#92400e">💸 Cargar Gasto de Viaje</h2>
+          <button type="button" class="btn" onclick="closeModal()">✕</button>
+        </div>
+        <p class="muted" style="margin:0 0 12px">Los <b>4 campos son obligatorios</b>. El gasto queda guardado en la Rendición semanal.</p>
+
+        ${!isViajanteRole ? `
+          <label style="margin:0 0 8px">Viajante / Vendedor *
+            <select id="exp-seller">
+              ${[...new Set([defSeller, ...SELLERS])].map(s => `<option value="${escapeHtml(s)}" ${matchesSellerName(defSeller, s) ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
+            </select>
+          </label>
+        ` : `<div style="margin-bottom:8px"><span class="pill confirmado">Viajante: ${escapeHtml(user.name)}</span></div>`}
+
+        <label style="margin:0 0 8px">1. Zona a la que viajó *
+          <input id="exp-zone" placeholder="Ej. Oberá / Eldorado / Posadas / San Vicente..." required>
+        </label>
+        <label style="margin:0 0 8px">2. Fecha en que viajó *
+          <input id="exp-date" type="date" value="${todayIso}" required>
+        </label>
+        <label style="margin:0 0 8px">3. Cuánto gastó ($ ARS) *
+          <input id="exp-amount" type="number" inputmode="decimal" min="1" step="0.01" placeholder="Ej. 35000" required style="font-size:17px;font-weight:800">
+        </label>
+        <label style="margin:0 0 12px">4. En qué gastó esa cantidad de plata *
+          <textarea id="exp-desc" rows="3" placeholder="Ej. Combustible $25.000 + almuerzo $10.000 / peaje / hotel..." required style="width:100%;padding:8px;border:1.5px solid #cbd5e1;border-radius:6px"></textarea>
+        </label>
+
+        <div class="actions">
+          <button type="button" class="btn primary big-btn" style="flex:1;background:#b45309!important;border-color:#92400e!important" onclick="submitRendicionExpense()">✓ Guardar Gasto</button>
+          <button type="button" class="btn big-btn" onclick="closeModal()">Cancelar</button>
+        </div>
+      </div>
+    </div>
   `;
+}
+
+function submitRendicionExpense() {
+  const zone = String($('exp-zone')?.value || '').trim();
+  const travel_date = String($('exp-date')?.value || '').trim();
+  const amount = Math.round((Number($('exp-amount')?.value) || 0) * 100) / 100;
+  const description = String($('exp-desc')?.value || '').trim();
+  if (!zone) return toast('Obligatorio: completá la zona a la que viajaste');
+  if (!travel_date) return toast('Obligatorio: completá la fecha en que viajaste');
+  if (!(amount > 0)) return toast('Obligatorio: ingresá cuánto gastaste (mayor a $0)');
+  if (description.length < 2) return toast('Obligatorio: explicá en qué gastaste esa plata');
+
+  const seller_name = user?.role === 'Viajante' ? user.name : ($('exp-seller')?.value || user?.name || '');
+  command('rendicion_expense_add', { seller_name, zone, travel_date, amount, description }, () => {
+    closeModal();
+    toast(`💸 Gasto guardado: ${cash(amount)} (${zone})`);
+    rendicionPage();
+  }, true);
+}
+
+function deleteRendicionExpense(id) {
+  if (!id) return;
+  if (window.confirm && !window.confirm('¿Seguro que querés borrar este gasto de la rendición?')) return;
+  command('rendicion_expense_delete', { id }, () => {
+    toast('Gasto borrado');
+    rendicionPage();
+  }, true);
 }
 
 function toggleOrderSaleChannel(orderId, newChannel) {
@@ -13058,18 +13722,12 @@ function formatPaymentMethodPlain(o) {
   return 'Pagado';
 }
 
-function printRendicion(targetSellerName = null) {
-  if (!checkAccess('rendicion')) return;
-  const printEl = $('print-sheet');
-  if (!printEl) return toast('No se encontró el área de impresión');
-
+function buildRendicionGroupsData(targetSellerName = null) {
   const isViajanteRole = user?.role === 'Viajante';
-  const isOwnerRole = user?.role === 'Dueño' || user?.role === 'Moderador';
   const effectiveSeller = isViajanteRole
     ? user.name
     : (targetSellerName ? String(targetSellerName).trim() : (rendicionState.seller && rendicionState.seller !== 'all' ? rendicionState.seller : null));
 
-  // Reconstruir semana activa y pedidos pagados igual que rendicionPage()
   const weekMap = new Map();
   const addWeek = (bucket) => { if (!weekMap.has(bucket.key)) weekMap.set(bucket.key, bucket); };
   const currentWeek = getRendicionWeekBucket(Date.now());
@@ -13094,11 +13752,29 @@ function printRendicion(targetSellerName = null) {
     paidByWeek.get(bucket.key).push({ order: o, payDate, comm: computeOrderCommission(o) });
   }
 
+  const visibleExpenses = (db.rendicion_expenses || []).filter(ex => {
+    if (ex.deleted) return false;
+    if (isViajanteRole) return ex.seller_id === user.id || matchesSellerName(ex.seller_name, user.name);
+    return true;
+  });
+  const expensesByWeek = new Map();
+  for (const ex of visibleExpenses) {
+    const dtMs = ex.travel_date ? Date.parse(String(ex.travel_date).slice(0, 10) + 'T12:00:00-03:00') : Date.parse(ex.created_at || Date.now());
+    const bucket = getRendicionWeekBucket(isNaN(dtMs) ? Date.now() : dtMs);
+    addWeek(bucket);
+    if (!expensesByWeek.has(bucket.key)) expensesByWeek.set(bucket.key, []);
+    expensesByWeek.get(bucket.key).push(ex);
+  }
+
   const activeWeek = weekMap.get(rendicionState.weekKey) || currentWeek;
   const weekEntries = (paidByWeek.get(activeWeek.key) || [])
     .filter(e => !effectiveSeller || matchesSellerName(e.order.seller_name, effectiveSeller))
     .slice()
     .sort((a, b) => new Date(a.payDate) - new Date(b.payDate));
+  const weekExpenses = (expensesByWeek.get(activeWeek.key) || [])
+    .filter(ex => !effectiveSeller || matchesSellerName(ex.seller_name, effectiveSeller))
+    .slice()
+    .sort((a, b) => String(a.travel_date || '').localeCompare(String(b.travel_date || '')));
 
   const sellerMap = new Map();
   const ensureSeller = (name) => {
@@ -13108,6 +13784,8 @@ function printRendicion(targetSellerName = null) {
       sellerMap.set(key, {
         sellerName: clean,
         entries: [],
+        expenses: [],
+        totalExpenses: 0,
         totalVentas: 0,
         walkerBase: 0,
         walkerComm: 0,
@@ -13137,8 +13815,56 @@ function printRendicion(targetSellerName = null) {
     }
     grp.totalComm += e.comm.totalComm;
   }
+  for (const ex of weekExpenses) {
+    const grp = ensureSeller(ex.seller_name);
+    grp.expenses.push(ex);
+    grp.totalExpenses = Math.round((grp.totalExpenses + (Number(ex.amount) || 0)) * 100) / 100;
+  }
 
   const groups = Array.from(sellerMap.values()).sort((a, b) => b.totalComm - a.totalComm || a.sellerName.localeCompare(b.sellerName, 'es'));
+  return { activeWeek, groups };
+}
+
+async function shareRendicion(targetSellerName = null) {
+  if (!checkAccess('rendicion')) return;
+  const { activeWeek, groups } = buildRendicionGroupsData(targetSellerName);
+  if (!groups.length) return toast('No hay rendiciones cargadas para compartir en esta semana');
+
+  const blocks = groups.map(g => {
+    const bk = computePaidBreakdownByMethod(g.entries.map(e => e.order));
+    const otherCommSum = Math.round((g.presencialComm + g.telefonicaComm) * 100) / 100;
+    const pedLines = g.entries.map(({ order: o, comm }) =>
+      `• #${o.order_number || ''} ${o.client_name} (${o.locality || 'S/L'}) · ${formatPaymentMethodPlain(o)} · Base ${cash(comm.totalBase)} → Com. *${cash(comm.totalComm)}*`
+    ).join('\n');
+    const expLines = g.expenses.map(ex =>
+      `• ${String(ex.travel_date || '').split('-').reverse().join('/')} · ${ex.zone}: *${cash(ex.amount)}* (${ex.description})`
+    ).join('\n');
+
+    return [
+      `📊 *RENDICIÓN SEMANAL · PLÁSTICOS DEL NEA*`,
+      `👤 Viajante: *${g.sellerName}*`,
+      `📅 ${activeWeek.label}`,
+      ``,
+      `💰 Ventas cobradas (${g.entries.length} ped.): *${cash(g.totalVentas)}*`,
+      `✅ *GANANCIA / COMISIÓN: ${cash(g.totalComm)}*`,
+      `   · NEA/Altamira (10% Pres. / 7% Tel.): ${cash(otherCommSum)}`,
+      `   · Walker (5%): ${cash(g.walkerComm)}`,
+      ``,
+      `💵 Cobrado por medio: Ef. ${cash(bk.efectivo)} · Transf. ${cash(bk.transferencia)} · Cheque ${cash(bk.cheque)} · Echeq ${cash(bk.echeq)}`,
+      g.entries.length ? `\n📋 *Detalle de pedidos cobrados:*\n${pedLines}` : '',
+      g.expenses.length ? `\n💸 *Gastos de viaje (${g.expenses.length} · Total ${cash(g.totalExpenses)}):*\n${expLines}` : `\n💸 Gastos de viaje: $ 0,00`
+    ].filter(Boolean).join('\n');
+  }).join('\n\n────────────────────\n\n');
+
+  await shareTextOrWhatsapp(`Rendición Semanal · ${activeWeek.shortLabel}`, blocks);
+}
+
+function printRendicion(targetSellerName = null) {
+  if (!checkAccess('rendicion')) return;
+  const printEl = $('print-sheet');
+  if (!printEl) return toast('No se encontró el área de impresión');
+
+  const { activeWeek, groups } = buildRendicionGroupsData(targetSellerName);
   if (!groups.length) return toast('No hay rendiciones cargadas para imprimir en esta semana');
 
   const nowStr = new Date().toLocaleString('es-AR');
@@ -13164,7 +13890,7 @@ function printRendicion(targetSellerName = null) {
           <div style="text-align:right;font-size:11.5px">
             <div><b>Emitido:</b> ${escapeHtml(nowStr)}</div>
             <div><b>Pedidos cobrados:</b> ${g.entries.length}</div>
-            <div><b>Usuario:</b> ${escapeHtml(user?.name || '')}</div>
+            <div><b>Gastos cargados:</b> ${g.expenses.length} (${cash(g.totalExpenses)})</div>
           </div>
         </div>
 
@@ -13268,6 +13994,34 @@ function printRendicion(targetSellerName = null) {
                 <div style="font-size:10.5px">${cash(g.walkerComm)}</div>
               </td>
               <td style="border:2px solid #000;padding:6px;text-align:right;font-size:13px">${cash(g.totalComm)}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h2 style="font-size:13px;margin:12px 0 6px;border-bottom:1.5px solid #000;padding-bottom:3px">GASTOS DE VIAJE (${g.expenses.length} · TOTAL: ${cash(g.totalExpenses)})</h2>
+        <table style="width:100%;border-collapse:collapse;border:1.5px solid #000;font-size:11px">
+          <thead>
+            <tr>
+              <th style="border:1px solid #000;padding:5px 6px;text-align:left;width:15%">Fecha Viaje</th>
+              <th style="border:1px solid #000;padding:5px 6px;text-align:left;width:25%">Zona</th>
+              <th style="border:1px solid #000;padding:5px 6px;text-align:left;width:44%">Detalle / En qué gastó</th>
+              <th style="border:1px solid #000;padding:5px 6px;text-align:right;width:16%">Monto</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${g.expenses.length ? g.expenses.map(ex => `
+              <tr>
+                <td style="border:1px solid #000;padding:4px 6px">${escapeHtml(String(ex.travel_date || '').split('-').reverse().join('/'))}</td>
+                <td style="border:1px solid #000;padding:4px 6px"><b>${escapeHtml(ex.zone || '')}</b></td>
+                <td style="border:1px solid #000;padding:4px 6px">${escapeHtml(ex.description || '')}</td>
+                <td style="border:1px solid #000;padding:4px 6px;text-align:right;font-weight:800">${cash(ex.amount)}</td>
+              </tr>
+            `).join('') : `
+              <tr><td colspan="4" style="border:1px solid #000;padding:8px;text-align:center">Sin gastos de viaje cargados en esta semana.</td></tr>
+            `}
+            <tr style="font-weight:900">
+              <td colspan="3" style="border:1.5px solid #000;padding:5px 6px;text-align:right">TOTAL GASTOS DE LA SEMANA</td>
+              <td style="border:1.5px solid #000;padding:5px 6px;text-align:right">${cash(g.totalExpenses)}</td>
             </tr>
           </tbody>
         </table>
