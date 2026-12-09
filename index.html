@@ -1219,6 +1219,7 @@ const initial = () => ({
   routes: [],
   vehicles: [],
   clients: [],
+  unassigned_clients: [],
   reparto_clients: [],
   sales_orders: [],
   visits: [],
@@ -1306,9 +1307,12 @@ let priceSearchFilter = '';
 
 // Estado del apartado MAPA DE CLIENTES Y DISTANCIAS
 let mapState = {
+  tab: 'map', // 'map' | 'unassigned'
   search: '',
   seller: 'all',
   locality: 'all',
+  unassignedSearch: '',
+  unassignedLocality: 'all',
   sortOrder: 'near', // 'near' (más cerca primero) | 'far' (más lejos primero)
   refMode: 'my_loc', // 'my_loc' | localidad
   pickMyLocMode: false, // cuando es true, el próximo clic en el mapa fija "Dónde estoy yo"
@@ -3498,7 +3502,7 @@ async function loadRemote() {
       const ext = ov.clientExtra?.[c.id];
       return {
         ...c,
-        seller_name: ext?.seller_name || c.seller_name || 'Mónica',
+        seller_name: ext?.seller_name || c.seller_name || '',
         notes: (c.notes && String(c.notes).trim()) ? c.notes : (ext?.notes || ''),
         delivery_notes: (c.delivery_notes && String(c.delivery_notes).trim()) ? c.delivery_notes : (ext?.delivery_notes || ''),
         photo_data: c.photo_data || ext?.photo_data || null,
@@ -3548,6 +3552,7 @@ async function loadRemote() {
     trips: d.trips || [],
     vehicles: d.vehicles || [],
     clients: rawClients,
+    unassigned_clients: (d.unassigned_clients || []).filter(c => isNotDeleted(c.id)),
     reparto_clients: d.reparto_clients || [],
     sales_orders: rawOrders,
     visits: (d.visits || (testMode ? seed.visits : [])).filter(v => v.reason !== '__DELETED__' && isNotDeleted(v.id)),
@@ -3740,7 +3745,7 @@ const drawerExtraSections = [
   ['mobile_stock', 'Stock móvil', 'mobile_stock', '🚐'],
   ['cuentas_corrientes', 'Cuentas Corrientes', 'cuentas_corrientes', '📒'],
   ['rendicion', 'Rendición', 'rendicion', '💵'],
-  ['map', 'Mapa de clientes', 'map', '🗺️'],
+  ['map', 'Mapa y Clientes', 'map', '🗺️'],
   ['stats', 'Estadísticas', 'stats', '📈'],
   ['posadas', 'Stock Posadas', 'posadas', '🏭'],
   ['alem', 'Stock Alem', 'alem', '🏭'],
@@ -3761,6 +3766,7 @@ function renderAppDrawer() {
   if (!listEl || !user) return;
   const prim = topPrimarySections.filter(x => can(x[2]));
   const extra = drawerExtraSections.filter(x => can(x[2]));
+  const unassignedCnt = (db.unassigned_clients || []).length;
   let html = '';
   if (prim.length) {
     html += `<div class="app-drawer-group">Principales</div>`;
@@ -3772,11 +3778,25 @@ function renderAppDrawer() {
   }
   if (extra.length) {
     html += `<div class="app-drawer-group">Más apartados</div>`;
-    html += extra.map(x => `
-      <button type="button" class="app-drawer-item ${page === x[0] ? 'active' : ''}" onclick="toggleAppDrawer(false);go('${x[0]}')">
-        <span>${x[3]} ${escapeHtml(x[1])}</span><span style="color:#94a3b8">›</span>
-      </button>
-    `).join('');
+    html += extra.map(x => {
+      if (x[0] === 'map') {
+        const mapActive = page === 'map' && mapState.tab !== 'unassigned';
+        const unActive = page === 'map' && mapState.tab === 'unassigned';
+        return `
+          <button type="button" class="app-drawer-item ${mapActive ? 'active' : ''}" onclick="toggleAppDrawer(false);mapState.tab='map';go('map')">
+            <span>${x[3]} ${escapeHtml(x[1])}</span><span style="color:#94a3b8">›</span>
+          </button>
+          <button type="button" class="app-drawer-item ${unActive ? 'active' : ''}" style="padding-left:26px;font-size:13px;${unassignedCnt > 0 && !unActive ? 'background:#fffbeb;color:#92400e;border-left:3px solid #d97706' : ''}" onclick="toggleAppDrawer(false);mapState.tab='unassigned';go('map')">
+            <span>🏷️ Clientes a seleccionar vendedor ${unassignedCnt > 0 ? `<b style="background:#d97706;color:#fff;border-radius:999px;padding:1px 7px;font-size:11px;margin-left:4px">${unassignedCnt}</b>` : '(0)'}</span><span style="color:#94a3b8">›</span>
+          </button>
+        `;
+      }
+      return `
+        <button type="button" class="app-drawer-item ${page === x[0] ? 'active' : ''}" onclick="toggleAppDrawer(false);go('${x[0]}')">
+          <span>${x[3]} ${escapeHtml(x[1])}</span><span style="color:#94a3b8">›</span>
+        </button>
+      `;
+    }).join('');
   }
   listEl.innerHTML = html;
 }
@@ -3827,7 +3847,7 @@ function go(to) {
 
   const titles = {
     new_order: 'Nuevo pedido',
-    map: 'Mapa de Clientes y Distancias',
+    map: mapState.tab === 'unassigned' ? 'Mapa y Clientes · Clientes a seleccionar vendedor' : 'Mapa y Clientes',
     commercial: 'Pedidos y precios',
     stats: 'Estadísticas comerciales',
     totals: 'Totales',
@@ -7803,15 +7823,156 @@ function togglePickMyLocOnMap() {
   mapPage();
 }
 
+function claimUnassignedClient(clientId, clientName, targetSellerName = '') {
+  const targetLbl = String(targetSellerName || '').trim();
+  const who = targetLbl || (user?.name || 'vos');
+  const msg = targetLbl
+    ? `¿Asignar el cliente "${clientName}" al vendedor ${targetLbl}?`
+    : `¿Asignar "${clientName}" como tu cliente (${who})?\n\nPasará automáticamente a tu cartera y desaparecerá de la lista para los demás.`;
+  if (!confirm(msg)) return;
+  command('client_claim_seller', { client_id: clientId, target_seller_name: targetLbl }, () => {
+    toast(`✓ "${clientName}" asignado a ${who}`);
+    renderAppDrawer();
+    mapPage();
+  }, true);
+}
+
 function mapPage(onlyBody = false) {
   if (!checkAccess('map')) return;
 
   const allClients = visibleClients();
+  const unassignedList = (db.unassigned_clients || []).slice().sort((a, b) => {
+    const locCmp = String(a.locality || '').localeCompare(String(b.locality || ''), 'es');
+    return locCmp !== 0 ? locCmp : String(a.name || '').localeCompare(String(b.name || ''), 'es');
+  });
+  const isUnassignedTab = mapState.tab === 'unassigned';
+  const isOwner = user?.role === 'Dueño';
+
+  if ($('page-title')) {
+    $('page-title').textContent = isUnassignedTab
+      ? 'Mapa y Clientes · Clientes a seleccionar vendedor'
+      : 'Mapa y Clientes';
+  }
+
+  const tabsBarHtml = `
+    <div class="card" style="padding:10px 12px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:#f8fafc;border:1.5px solid #cbd5e1">
+      <div class="actions" style="flex:1;flex-wrap:wrap">
+        <button type="button" class="btn ${!isUnassignedTab ? 'primary' : ''}" style="font-weight:800;padding:9px 14px" onclick="mapState.tab='map';renderAppDrawer();mapPage()">
+          🗺️ Mapa y Mis Clientes (${allClients.length})
+        </button>
+        <button type="button" class="btn ${isUnassignedTab ? 'primary' : ''}" style="font-weight:800;padding:9px 14px;${isUnassignedTab ? 'background:#b45309!important;border-color:#92400e!important;color:#fff!important' : (unassignedList.length > 0 ? 'background:#fffbeb;border:2px solid #d97706;color:#92400e' : '')}" onclick="mapState.tab='unassigned';renderAppDrawer();mapPage()">
+          🏷️ Clientes a seleccionar vendedor (${unassignedList.length})
+        </button>
+      </div>
+      <button type="button" class="btn" onclick="refreshData()">Actualizar</button>
+    </div>
+  `;
+
+  if (isUnassignedTab) {
+    const unLocalities = dedupeLocalities(unassignedList.map(c => c.locality));
+    const q = String(mapState.unassignedSearch || '').trim().toLocaleLowerCase('es-AR');
+    const locKey = mapState.unassignedLocality && mapState.unassignedLocality !== 'all'
+      ? normalizeLocKey(mapState.unassignedLocality)
+      : '';
+    const filteredUn = unassignedList.filter(c => {
+      if (locKey && normalizeLocKey(c.locality) !== locKey) return false;
+      if (q) {
+        const hay = `${c.name || ''} ${c.locality || ''} ${c.address || ''} ${c.phone || ''} ${c.notes || ''}`.toLocaleLowerCase('es-AR');
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const unHtml = `
+      ${tabsBarHtml}
+      <div class="card" style="border:2px solid #d97706;background:#fffbeb">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+          <div>
+            <h2 style="margin:0;color:#92400e">🏷️ Clientes a seleccionar vendedor (${filteredUn.length} pendiente${filteredUn.length === 1 ? '' : 's'})</h2>
+            <p class="muted" style="margin:3px 0 0;color:#78350f">
+              Tocá <b>"✓ Asignar como mi cliente"</b> al lado de los clientes que te correspondan. Apenas lo tocás, pasa automáticamente a tu lista y desaparece de acá para los demás.
+            </p>
+          </div>
+        </div>
+
+        <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr));margin-bottom:10px">
+          <input id="unassigned-search-inp" placeholder="Buscar cliente, dirección, teléfono o localidad..." value="${escapeHtml(mapState.unassignedSearch || '')}" oninput="mapState.unassignedSearch=this.value;mapPage(true)">
+          <select onchange="mapState.unassignedLocality=this.value;mapPage()">
+            <option value="all" ${mapState.unassignedLocality === 'all' ? 'selected' : ''}>Todas las localidades (${unLocalities.length})</option>
+            ${unLocalities.map(l => `<option value="${escapeHtml(l)}" ${normalizeLocKey(mapState.unassignedLocality) === normalizeLocKey(l) ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+          </select>
+        </div>
+
+        <div class="scroll" style="background:#fff;border-radius:8px;border:1px solid #e2e8f0">
+          <table>
+            <thead>
+              <tr>
+                <th>Cliente</th>
+                <th>Localidad</th>
+                <th>Dirección</th>
+                <th>Teléfono</th>
+                <th style="min-width:210px">Acción</th>
+              </tr>
+            </thead>
+            <tbody id="unassigned-clients-tbody">
+              ${filteredUn.length ? filteredUn.map(c => {
+                const safeId = escapeHtml(c.id);
+                const safeNameArg = JSON.stringify(c.name || '').replace(/"/g, '&quot;');
+                const cleanTel = String(c.phone || '').replace(/[^0-9+]/g, '');
+                return `
+                  <tr>
+                    <td>
+                      <b style="font-size:15px;color:#0f172a">${escapeHtml(c.name)}</b>
+                      ${c.notes ? `<div class="muted" style="font-size:11.5px;margin-top:2px;max-width:340px">${escapeHtml(c.notes)}</div>` : ''}
+                    </td>
+                    <td><span class="pill entregado" style="font-size:12px">${escapeHtml(c.locality || 'S/L')}</span></td>
+                    <td>${c.address ? escapeHtml(c.address) : '<span class="muted">—</span>'}</td>
+                    <td>
+                      ${c.phone
+                        ? `<a href="tel:${escapeHtml(cleanTel)}" style="font-weight:700;color:#1d4ed8;text-decoration:none;white-space:nowrap">📞 ${escapeHtml(c.phone)}</a>`
+                        : '<span class="muted">—</span>'}
+                    </td>
+                    <td>
+                      <div class="actions" style="gap:6px;flex-wrap:wrap">
+                        <button type="button" class="btn primary" style="background:#276749!important;border-color:#22543d!important;font-weight:800;padding:8px 12px" onclick="claimUnassignedClient('${safeId}',${safeNameArg})">
+                          ✓ Asignar como mi cliente
+                        </button>
+                        ${isOwner ? `
+                          <select style="width:auto;padding:5px 7px;font-size:12px;margin:0" onchange="if(this.value){claimUnassignedClient('${safeId}',${safeNameArg},this.value);this.value='';}">
+                            <option value="">Asignar a otro...</option>
+                            ${SELLERS.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('')}
+                          </select>
+                        ` : ''}
+                      </div>
+                    </td>
+                  </tr>
+                `;
+              }).join('') : `
+                <tr>
+                  <td colspan="5" style="text-align:center;padding:24px" class="muted">
+                    ${unassignedList.length === 0
+                      ? '🎉 ¡Todos los clientes ya tienen vendedor asignado!'
+                      : 'No hay clientes pendientes con ese filtro.'}
+                  </td>
+                </tr>
+              `}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    if (onlyBody && updateContainersFromHtml(['unassigned-clients-tbody'], unHtml)) return;
+    $('content').innerHTML = unHtml;
+    return;
+  }
+
   const localities = dedupeLocalities(allClients.map(c => c.locality));
   const { refPt, displayRows, sortedByNear, nearest, farthest } = getEnrichedClientsForMap();
   const multiRouteUrl = buildMultiStopGoogleMapsRouteUrl(sortedByNear, refPt);
 
   const html = `
+    ${tabsBarHtml}
     <div class="card" style="padding:14px;border:1.5px solid #992626;background:#edf1f5">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:8px">
         <div>
