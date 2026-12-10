@@ -11560,7 +11560,8 @@ function saveUser(id) {
 let mobileStockState = {
   vehicleKey: 'sprinter_negra',
   search: '',
-  brand: 'all'
+  brand: 'all',
+  historyType: 'all'
 };
 let mobileLoadDraft = null;
 
@@ -11632,6 +11633,8 @@ function mobileStockPage(onlyBody = false) {
       : [];
     const totalVendidoGira = Math.round(giraSales.reduce((s, o) => s + (Number(o.total_amount) || 0), 0) * 100) / 100;
     const giraCobrado = Math.round(giraSales.filter(o => o.payment_status === 'pagado').reduce((s, o) => s + (Number(o.total_amount) || 0), 0) * 100) / 100;
+    const giraCuentaCorriente = Math.round(giraSales.filter(o => o.payment_status === 'cuenta_corriente').reduce((s, o) => s + (Number(o.total_amount) || 0), 0) * 100) / 100;
+    const giraPendiente = Math.round(giraSales.filter(o => o.payment_status !== 'pagado' && o.payment_status !== 'cuenta_corriente').reduce((s, o) => s + (Number(o.total_amount) || 0), 0) * 100) / 100;
     const giraExpenses = activeTourName
       ? (db.rendicion_expenses || []).filter(ex =>
           !ex.deleted
@@ -11641,6 +11644,7 @@ function mobileStockPage(onlyBody = false) {
       : [];
     const totalGastosGira = Math.round(giraExpenses.reduce((s, ex) => s + (Number(ex.amount) || 0), 0) * 100) / 100;
     const netoGira = Math.round((totalVendidoGira - totalGastosGira) * 100) / 100;
+    const cobradoMenosGastosGira = Math.round((giraCobrado - totalGastosGira) * 100) / 100;
 
     const filteredRows = rawLoaderRows
       .map(x => {
@@ -11679,17 +11683,23 @@ function mobileStockPage(onlyBody = false) {
 
         ${activeTourName ? `
           <div style="padding:10px 12px;background:#f0fdf4;border-bottom:1.5px solid #86efac">
-            <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:0">
+            <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin:0">
               <div class="stat" style="border-top:3px solid #1d4ed8;background:#eff6ff">
-                <span class="muted" style="color:#1e3a8a;font-weight:800">💰 Total de Ventas (${giraSales.length} venta${giraSales.length === 1 ? '' : 's'})</span>
-                <strong style="color:#1e3a8a;font-size:20px">${cash(totalVendidoGira)}</strong>
-                <div class="muted" style="font-size:11px;margin-top:2px">Cobrado: <b style="color:#15803d">${cash(giraCobrado)}</b></div>
-                <div class="muted" style="font-size:10.5px;margin-top:2px;color:#1e40af">Sin descuento al viajante ni al repartidor</div>
+                <span class="muted" style="color:#1e3a8a;font-weight:800">💰 Total Vendido (${giraSales.length} venta${giraSales.length === 1 ? '' : 's'})</span>
+                <strong style="color:#1e3a8a;font-size:19px">${cash(totalVendidoGira)}</strong>
+                <div class="muted" style="font-size:10.5px;margin-top:2px;color:#1e40af">Incluye Cta. Cte. · Sin desc. al viajante</div>
+              </div>
+              <div class="stat" style="border-top:3px solid #0f766e;background:#ecfdf5">
+                <span class="muted" style="color:#115e59;font-weight:800">💵 Total Cobrado (sin Cta. Cte.)</span>
+                <strong style="color:#0f766e;font-size:19px">${cash(giraCobrado)}</strong>
+                <div class="muted" style="font-size:10.5px;margin-top:2px;color:#115e59">
+                  ${giraCuentaCorriente > 0 ? `En Cta. Cte.: <b style="color:#b45309">${cash(giraCuentaCorriente)}</b>` : 'Sin ventas en Cta. Cte.'}${giraPendiente > 0 ? ` · Pend.: <b>${cash(giraPendiente)}</b>` : ''}
+                </div>
               </div>
               <div class="stat" style="border-top:3px solid #15803d;background:#dcfce7">
                 <span class="muted" style="color:#14532d;font-weight:800">✅ Total menos Gastos</span>
-                <strong style="color:#14532d;font-size:20px">${cash(netoGira)}</strong>
-                <div class="muted" style="font-size:11px;margin-top:2px;color:#166534">Ventas (${cash(totalVendidoGira)}) − Gastos (${cash(totalGastosGira)})</div>
+                <strong style="color:#14532d;font-size:19px">${cash(netoGira)}</strong>
+                <div class="muted" style="font-size:10.5px;margin-top:2px;color:#166534">Vendido − Gastos · Cobrado − Gastos: <b>${cash(cobradoMenosGastosGira)}</b></div>
               </div>
               <div class="stat" style="border-top:3px solid #d97706;background:#fffbeb">
                 <span class="muted" style="color:#92400e;font-weight:800">💸 Gastos de esta Gira (${giraExpenses.length})</span>
@@ -11862,8 +11872,8 @@ function mobileStockPage(onlyBody = false) {
         <div class="card" style="border:2px solid #276749;background:#f0fdf4">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
             <div>
-              <h2 style="margin:0;color:#14532d">📊 Resumen de Giras con Nombre · Total de Ventas y Total menos Gastos</h2>
-              <p class="muted" style="margin:2px 0 0;font-size:12px">Se muestran ambos totales lado a lado: los gastos no se descuentan al viajante ni al repartidor.</p>
+              <h2 style="margin:0;color:#14532d">📊 Resumen de Giras con Nombre · Vendido, Cobrado (sin Cta. Cte.) y Neto</h2>
+              <p class="muted" style="margin:2px 0 0;font-size:12px">Se muestran <b>Total Vendido</b>, <b>Total Cobrado (sin Cuentas Corrientes)</b> y <b>Total menos Gastos</b> (los gastos no se descuentan al viajante ni al repartidor).</p>
             </div>
             <button type="button" class="btn primary" style="background:#b45309!important;border-color:#92400e!important;padding:5px 10px;font-size:12px" onclick="openMobileTourExpenseModal('', '${escapeHtml(curVeh.key)}', '')">💸 Cargar Gasto a una Gira</button>
           </div>
@@ -11873,7 +11883,8 @@ function mobileStockPage(onlyBody = false) {
                 <tr>
                   <th>Nombre de Gira</th>
                   <th>Viajante / Camioneta</th>
-                  <th style="color:#1e3a8a">Total de Ventas</th>
+                  <th style="color:#1e3a8a">Total Vendido</th>
+                  <th style="color:#0f766e">Total Cobrado (sin Cta. Cte.)</th>
                   <th style="color:#14532d">Total menos Gastos</th>
                   <th style="color:#92400e">Gastos (no se descuenta)</th>
                   <th>Acción</th>
@@ -11888,6 +11899,8 @@ function mobileStockPage(onlyBody = false) {
                     && matchesSellerName(o.seller_name, t.sellerName)
                   );
                   const sumSold = Math.round(sales.reduce((s, o) => s + (Number(o.total_amount) || 0), 0) * 100) / 100;
+                  const sumCobrado = Math.round(sales.filter(o => o.payment_status === 'pagado').reduce((s, o) => s + (Number(o.total_amount) || 0), 0) * 100) / 100;
+                  const sumCC = Math.round(sales.filter(o => o.payment_status === 'cuenta_corriente').reduce((s, o) => s + (Number(o.total_amount) || 0), 0) * 100) / 100;
                   const exps = (db.rendicion_expenses || []).filter(ex =>
                     !ex.deleted
                     && normalizeLocKey(ex.mobile_tour_name) === normalizeLocKey(t.tourName)
@@ -11895,6 +11908,7 @@ function mobileStockPage(onlyBody = false) {
                   );
                   const sumExp = Math.round(exps.reduce((s, ex) => s + (Number(ex.amount) || 0), 0) * 100) / 100;
                   const neto = Math.round((sumSold - sumExp) * 100) / 100;
+                  const netoCobrado = Math.round((sumCobrado - sumExp) * 100) / 100;
                   const sTn = JSON.stringify(t.tourName).replace(/"/g, '&quot;');
                   const sVk = JSON.stringify(t.vehicleKey || curVeh.key).replace(/"/g, '&quot;');
                   const sSn = JSON.stringify(t.sellerName || '').replace(/"/g, '&quot;');
@@ -11902,8 +11916,18 @@ function mobileStockPage(onlyBody = false) {
                     <tr>
                       <td><b>🏷️ ${escapeHtml(t.tourName)}</b></td>
                       <td><b>${escapeHtml(t.sellerName)}</b>${t.vehicleKey ? ` <span class="muted">· ${escapeHtml(getVehicleInfo(t.vehicleKey).name)}</span>` : ''}</td>
-                      <td><strong style="font-size:15px;color:#1e3a8a">${cash(sumSold)}</strong> <span class="muted">(${sales.length} vta${sales.length === 1 ? '' : 's'})</span></td>
-                      <td><strong style="font-size:15px;color:#14532d">${cash(neto)}</strong></td>
+                      <td>
+                        <strong style="font-size:15px;color:#1e3a8a">${cash(sumSold)}</strong>
+                        <div class="muted" style="font-size:11px">${sales.length} venta${sales.length === 1 ? '' : 's'}</div>
+                      </td>
+                      <td>
+                        <strong style="font-size:15px;color:#0f766e">${cash(sumCobrado)}</strong>
+                        ${sumCC > 0 ? `<div class="muted" style="font-size:11px;color:#b45309">Cta. Cte.: ${cash(sumCC)}</div>` : '<div class="muted" style="font-size:11px">Sin Cta. Cte.</div>'}
+                      </td>
+                      <td>
+                        <strong style="font-size:15px;color:#14532d">${cash(neto)}</strong>
+                        ${sumCC > 0 ? `<div class="muted" style="font-size:11px;color:#0f766e">Cobrado − Gastos: <b>${cash(netoCobrado)}</b></div>` : ''}
+                      </td>
                       <td>
                         <b style="color:#b45309">− ${cash(sumExp)}</b> <span class="muted">(${exps.length})</span>
                         ${exps.length ? `<div style="margin-top:3px;display:flex;flex-wrap:wrap;gap:3px">${exps.map(ex => `<span class="pill" style="font-size:10px;padding:1px 5px;background:#fffbeb;border-color:#d97706;color:#92400e">${escapeHtml(ex.category || ex.description)} ${cash(ex.amount)} <button type="button" onclick="deleteMobileTourExpense('${escapeHtml(ex.id)}')" style="border:0;background:transparent;color:#992626;font-weight:900;cursor:pointer">✕</button></span>`).join('')}</div>` : ''}
@@ -11921,44 +11945,148 @@ function mobileStockPage(onlyBody = false) {
       `;
     })()}
 
-    <div class="card">
-      <h2 style="margin-top:0">Historial de Cargas y Ventas Directas · ${escapeHtml(curVeh.name)} (${vehMoves.length})</h2>
-      <div class="scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>Fecha</th>
-              <th>Carga de</th>
-              <th>Usuario</th>
-              <th>Movimiento</th>
-              <th>Producto</th>
-              <th>Cantidad</th>
-              <th>Cliente / Nota</th>
-              <th>Acción</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${vehMoves.slice(0, 80).map(m => `
-              <tr>
-                <td>${new Date(m.date).toLocaleString('es-AR')}</td>
-                <td><span class="pill confirmado">${escapeHtml(m.loaded_by || m.by || 'General')}</span></td>
-                <td><b>${escapeHtml(m.by || '')}</b></td>
-                <td><span class="pill ${m.type === 'carga' ? 'entregado' : (m.type === 'descarga_fabrica' || m.type === 'descarga' ? 'confirmado' : 'pendiente')}">${escapeHtml(m.type === 'descarga_fabrica' ? 'DESCARGA FÁBRICA' : (m.type || '').toUpperCase())}</span></td>
-                <td><b>${escapeHtml(m.name || m.code || '')}</b></td>
-                <td><b>${Number(m.qty) > 0 ? n(m.qty) + ' ' + escapeHtml(m.presentation || '') : '—'}</b></td>
-                <td>${escapeHtml([m.client_name, m.note].filter(Boolean).join(' · ') || '—')}</td>
-                <td>
-                  <div class="actions">
-                    ${m.order_id ? `<button class="btn primary" style="padding:4px 9px;font-size:11.5px;background:#27303f!important;border-color:#1e293b!important" onclick="openOrderRemito('${escapeHtml(m.order_id)}')">Remito</button>` : ''}
-                    ${m.id ? `<button class="btn danger" style="padding:4px 9px;font-size:12px" onclick="deleteRecordConfirm('mobile_stock_move','${escapeHtml(m.id)}','este movimiento de ${escapeHtml(m.name || '')}')">Borrar</button>` : '—'}
+    ${(() => {
+      const orderTourMap = new Map();
+      for (const o of (db.sales_orders || [])) {
+        if (o.id && o.mobile_tour_name) orderTourMap.set(o.id, String(o.mobile_tour_name).trim());
+      }
+      const hType = mobileStockState.historyType || 'all';
+      const filteredVehMoves = vehMoves.filter(m => {
+        if (hType === 'all') return true;
+        if (hType === 'carga') return m.type === 'carga';
+        if (hType === 'venta') return m.type === 'venta';
+        if (hType === 'descarga') return m.type === 'descarga' || m.type === 'descarga_fabrica';
+        return true;
+      });
+      const groupMap = new Map();
+      for (const m of filteredVehMoves) {
+        const rawTour = String(m.tour_name || '').trim() || (m.order_id ? (orderTourMap.get(m.order_id) || '') : '');
+        const loaderLbl = String(m.loaded_by || m.by || 'General').trim() || 'General';
+        const isNamed = !!rawTour;
+        const gKey = isNamed ? ('tour::' + normalizeLocKey(rawTour) + '::' + normalizeLocKey(loaderLbl)) : '__sin_gira__';
+        if (!groupMap.has(gKey)) {
+          groupMap.set(gKey, {
+            key: gKey,
+            isNamed,
+            tourName: isNamed ? rawTour : 'Movimientos anteriores (sin nombre de gira)',
+            loaderName: isNamed ? loaderLbl : '',
+            moves: [],
+            latestMs: 0,
+            earliestMs: Infinity,
+            cargas: 0,
+            ventas: 0,
+            descargas: 0
+          });
+        }
+        const g = groupMap.get(gKey);
+        g.moves.push(m);
+        const ms = new Date(m.date).getTime() || 0;
+        if (ms > g.latestMs) g.latestMs = ms;
+        if (ms > 0 && ms < g.earliestMs) g.earliestMs = ms;
+        if (m.type === 'carga') g.cargas++;
+        else if (m.type === 'venta') g.ventas++;
+        else g.descargas++;
+      }
+      const groups = Array.from(groupMap.values()).sort((a, b) => {
+        if (a.isNamed !== b.isNamed) return a.isNamed ? -1 : 1;
+        return b.latestMs - a.latestMs;
+      });
+      const fmtShortDate = ms => (ms && ms < Infinity) ? new Date(ms).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' }) : '';
+
+      return `
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+            <div>
+              <h2 style="margin:0">📋 Historial por Giras · ${escapeHtml(curVeh.name)} (${filteredVehMoves.length})</h2>
+              <p class="muted" style="margin:2px 0 0;font-size:12px">Cada gira aparece separada con sus cargas, ventas y descargas. Tocá cualquier gira para abrir o cerrar el detalle.</p>
+            </div>
+            <div class="actions" style="gap:5px">
+              ${[
+                ['all', 'Todos'],
+                ['carga', '📦 Cargas'],
+                ['venta', '💰 Ventas'],
+                ['descarga', '🏭 Descargas']
+              ].map(([k, lbl]) => `
+                <button type="button" class="btn ${hType === k ? 'primary' : ''}" style="padding:5px 10px;font-size:12px" onclick="mobileStockState.historyType='${k}';mobileStockPage()">${lbl}</button>
+              `).join('')}
+            </div>
+          </div>
+
+          ${groups.length ? groups.map((g, idx) => {
+            const openByDefault = g.isNamed && idx === 0;
+            const dFrom = fmtShortDate(g.earliestMs);
+            const dTo = fmtShortDate(g.latestMs);
+            const dateRange = dFrom && dTo ? (dFrom === dTo ? dFrom : `${dFrom} – ${dTo}`) : '';
+            let gSold = 0, gCobrado = 0;
+            if (g.isNamed) {
+              const gOrders = (db.sales_orders || []).filter(o =>
+                o.status !== 'cancelado' && o.status !== 'anulado' && o.status !== 'borrador'
+                && o.order_source === 'stock_movil'
+                && normalizeLocKey(o.mobile_tour_name) === normalizeLocKey(g.tourName)
+                && matchesSellerName(o.seller_name, g.loaderName)
+              );
+              gSold = Math.round(gOrders.reduce((s, o) => s + (Number(o.total_amount) || 0), 0) * 100) / 100;
+              gCobrado = Math.round(gOrders.filter(o => o.payment_status === 'pagado').reduce((s, o) => s + (Number(o.total_amount) || 0), 0) * 100) / 100;
+            }
+            const shownMoves = g.isNamed ? g.moves : g.moves.slice(0, 60);
+            return `
+              <details ${openByDefault ? 'open' : ''} style="margin-bottom:10px;border:${g.isNamed ? '2px solid #27303f' : '1.5px solid #cbd5e1'};border-radius:8px;overflow:hidden;background:#fff">
+                <summary style="cursor:pointer;list-style:none;padding:10px 12px;background:${g.isNamed ? '#f1f5f9' : '#f8fafc'};display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid #cbd5e1">
+                  <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+                    <b style="font-size:14.5px;color:${g.isNamed ? '#0f172a' : '#475569'}">${g.isNamed ? '🏷️ GIRA: ' : '🗂️ '}${escapeHtml(g.tourName)}</b>
+                    ${g.loaderName ? `<span class="pill confirmado" style="font-size:11px">👤 ${escapeHtml(g.loaderName)}</span>` : ''}
+                    ${dateRange ? `<span class="muted" style="font-size:11.5px">📅 ${dateRange}</span>` : ''}
                   </div>
-                </td>
-              </tr>
-            `).join('') || '<tr><td colspan="8" class="muted">Todavía no hay movimientos en esta camioneta.</td></tr>'}
-          </tbody>
-        </table>
-      </div>
-    </div>
+                  <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+                    ${g.cargas > 0 ? `<span class="pill entregado" style="font-size:11px">📦 ${g.cargas} carga${g.cargas === 1 ? '' : 's'}</span>` : ''}
+                    ${g.ventas > 0 ? `<span class="pill pendiente" style="font-size:11px">💰 ${g.ventas} venta${g.ventas === 1 ? '' : 's'}</span>` : ''}
+                    ${g.descargas > 0 ? `<span class="pill confirmado" style="font-size:11px">🏭 ${g.descargas} descarga${g.descargas === 1 ? '' : 's'}</span>` : ''}
+                    ${g.isNamed && gSold > 0 ? `<span class="pill" style="font-size:11px;background:#eff6ff;border-color:#93c5fd;color:#1e3a8a;font-weight:800">Vendido: ${cash(gSold)}</span>` : ''}
+                    ${g.isNamed && gSold > 0 ? `<span class="pill" style="font-size:11px;background:#ecfdf5;border-color:#5eead4;color:#0f766e;font-weight:800">Cobrado: ${cash(gCobrado)}</span>` : ''}
+                  </div>
+                </summary>
+                <div class="scroll" style="padding:6px 8px">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Fecha</th>
+                        <th>Carga de</th>
+                        <th>Usuario</th>
+                        <th>Movimiento</th>
+                        <th>Producto</th>
+                        <th>Cantidad</th>
+                        <th>Cliente / Nota</th>
+                        <th>Acción</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${shownMoves.map(m => `
+                        <tr>
+                          <td style="white-space:nowrap">${new Date(m.date).toLocaleString('es-AR')}</td>
+                          <td><span class="pill confirmado">${escapeHtml(m.loaded_by || m.by || 'General')}</span></td>
+                          <td><b>${escapeHtml(m.by || '')}</b></td>
+                          <td><span class="pill ${m.type === 'carga' ? 'entregado' : (m.type === 'descarga_fabrica' || m.type === 'descarga' ? 'confirmado' : 'pendiente')}">${escapeHtml(m.type === 'descarga_fabrica' ? 'DESCARGA FÁBRICA' : (m.type || '').toUpperCase())}</span></td>
+                          <td><b>${escapeHtml(m.name || m.code || '')}</b></td>
+                          <td><b>${Number(m.qty) > 0 ? n(m.qty) + ' ' + escapeHtml(m.presentation || '') : '—'}</b></td>
+                          <td>${escapeHtml([m.client_name, m.note].filter(Boolean).join(' · ') || '—')}</td>
+                          <td>
+                            <div class="actions">
+                              ${m.order_id ? `<button class="btn primary" style="padding:4px 9px;font-size:11.5px;background:#27303f!important;border-color:#1e293b!important" onclick="openOrderRemito('${escapeHtml(m.order_id)}')">Remito</button>` : ''}
+                              ${m.id ? `<button class="btn danger" style="padding:4px 9px;font-size:12px" onclick="deleteRecordConfirm('mobile_stock_move','${escapeHtml(m.id)}','este movimiento de ${escapeHtml(m.name || '')}')">Borrar</button>` : '—'}
+                            </div>
+                          </td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                  ${!g.isNamed && g.moves.length > 60 ? `<div class="muted" style="font-size:11.5px;padding:6px">Mostrando los últimos 60 de ${g.moves.length} movimientos anteriores.</div>` : ''}
+                </div>
+              </details>
+            `;
+          }).join('') : '<div class="muted" style="padding:12px">Todavía no hay movimientos en esta camioneta con ese filtro.</div>'}
+        </div>
+      `;
+    })()}
   `;
   if (onlyBody && updateContainersFromHtml(['mobile-stock-loaders-wrap'], html)) return;
   setContentKeepingScroll(html);
